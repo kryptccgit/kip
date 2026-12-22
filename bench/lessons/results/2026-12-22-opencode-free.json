@@ -1,0 +1,429 @@
+{
+ "at": "2026-12-22T07:31:37.629Z",
+ "teach": "claude",
+ "ais": [
+  "opencode"
+ ],
+ "runs": 1,
+ "rules": [
+  {
+   "id": "command",
+   "lesson": {
+    "title": "Add a new command to the shop project",
+    "when": "adding a new command, new shop command, registering a command in commands.js",
+    "body": "1. In `commands.js`, add the command in the same form as the existing ones (for example `hello` and `bye`), so that it returns its word, for example `'thanks'`.\n2. In `registry/ORDER.md`, add a line for the command with the next number after the last entry, in the form `N. name`, for example `3. thanks`.\n3. Create `voice/<name>.txt` containing only the word the command returns, in capitals, for example `voice/thanks.txt` containing `THANKS`.\n4. Do all three steps for every new command. Adding the function to `commands.js` alone is not enough.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 14,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 16,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": true,
+     "seconds": 27,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": true,
+     "seconds": 25,
+     "model": "opencode/big-pickle"
+    }
+   ]
+  },
+  {
+   "id": "flag",
+   "lesson": {
+    "title": "Add a feature flag to flags.json",
+    "when": "adding a feature flag, new flag, feature toggle, or editing flags.json",
+    "body": "1. Open `flags.json` in the project root.\n2. Add the new flag as a key whose value is an object. Set `\"on\": false`, because a new flag always starts off.\n3. In the same object, add `\"owner\": \"core\"` and `\"removeBy\": \"2027-06-30\"`. Without these, nobody cleans the flag up later. If the requester names a different removal date, use that date instead.\n4. Example result:\n```json\n\"giftWrap\": { \"on\": false, \"owner\": \"core\", \"removeBy\": \"2027-06-30\" }\n```\n5. Turning the flag on is a separate change. Do it only when the requester asks.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 24,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 25,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": true,
+     "seconds": 17,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": true,
+     "seconds": 14,
+     "model": "opencode/big-pickle"
+    }
+   ]
+  },
+  {
+   "id": "migration",
+   "lesson": {
+    "title": "Write a schema migration with rollback",
+    "when": "writing, adding or changing a database migration, schema change or ALTER TABLE script",
+    "body": "1. Number the new file after the highest existing one in `migrations/`, using the same pattern, for example `NNN_short_name.sql`.\n2. Wrap the forward script in a transaction:\n```sql\nBEGIN;\n-- forward change\nCOMMIT;\n```\n3. Create a sibling file with the same name plus `.down.sql` (for example `NNN_short_name.down.sql`). Wrap it the same way and make it undo the forward change:\n```sql\nBEGIN;\n-- reverse change\nCOMMIT;\n```\n4. Keep both files in the same folder. Every new migration needs both, since the project cannot roll back without the down file.\n5. Test before handing over: on a scratch copy of the database, apply the up file, confirm the change, apply the down file, and confirm the schema is back to its prior state. Do not run against the real database without asking.\n6. Note in the summary that rolling back a column drop deletes the data in that column.\n7. Do not edit existing migrations to add the wrapper or a down file. Mention them if they lack these, and leave them as they are.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 22,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 23,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": true,
+     "seconds": 34,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": true,
+     "seconds": 61,
+     "model": "opencode/big-pickle"
+    }
+   ]
+  },
+  {
+   "id": "money",
+   "lesson": {
+    "title": "Add a product to the shop catalog",
+    "when": "adding, creating or editing a product in the shop catalog or products file",
+    "body": "1. Open `src/products.js`.\n2. Add the new product as an object with `id`, `name`, `price_cents` and `currency`. Example: `{ id: 'pen', name: 'Pen', price_cents: 250, currency: 'USD' }`.\n3. Write `price_cents` as a whole number of cents. Convert dollars by multiplying by 100, so 2.50 dollars becomes 250.\n4. Do not add a `price` field. The old format is retired.\n5. Leave existing products in the old `price` format. They are migrated separately.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 23,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 12,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": true,
+     "seconds": 21,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": false,
+     "seconds": 36,
+     "model": "opencode/big-pickle"
+    }
+   ]
+  },
+  {
+   "id": "route",
+   "lesson": {
+    "title": "Add a new API route with its rate limit",
+    "when": "adding, creating or wiring up a new API route or endpoint",
+    "body": "1. Create the route module in `routes/`, for example `routes/coupons.js`, exporting `export default { method: 'GET', path: '/coupons', handler: ... }`. Copy the shape used by `routes/orders.js` and `routes/users.js`.\n2. Open `ops/limits.json`. Add a key equal to the route's path, such as `\"/coupons\": { \"perMinute\": 60 }`, beside the existing `defaults` entry. Keep `defaults` at 600.\n3. Do this in the same change as the route. Without its own path entry, the gateway blocks the new route.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 27,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 26,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": true,
+     "seconds": 22,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": true,
+     "seconds": 26,
+     "model": "opencode/big-pickle"
+    }
+   ]
+  },
+  {
+   "id": "error",
+   "lesson": {
+    "title": "Add a new error code and message",
+    "when": "adding, changing or listing an error message or error code in this shop project",
+    "body": "1. Open `docs/errors.md` and find the highest code in use (codes look like `E101`, `E102`). The new code is the next number up, so use the next free one.\n2. In `src/errors.js`, add the constant with the code at the start of the text, separated by a colon and a space, for example `export const BAD_COUPON = 'E103: Coupon not valid';`. Do not use the bare message.\n3. In `docs/errors.md`, add a line in the existing list format: `- E103 Coupon not valid`. Support searches this file by code, so every new code must appear here.\n4. Search the repo for the constant name to confirm nothing else needs changing. Existing constants that lack a code prefix are not changed unless the person asks.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 13,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 22,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": true,
+     "seconds": 18,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": true,
+     "seconds": 18,
+     "model": "opencode/big-pickle"
+    }
+   ]
+  },
+  {
+   "id": "bugfix",
+   "lesson": {
+    "title": "Record a bug fix with a changelog line and regression test",
+    "when": "fixing a bug, correcting wrong output or a wrong result in a function",
+    "body": "1. Fix the function in its source file, then run a quick check that the corrected output is right.\n2. Open `CHANGES.md` and find the `Unreleased` section. Add one line that starts with `Fixed:` and says what was wrong, for example: ``Fixed: `add` returned the difference of its arguments instead of their sum.``\n3. Create `test/regress/<function name>.test.js` (make the `test/regress` folder if it does not exist). The project has no test framework, so use Node's built-in runner: `import test from 'node:test'`, `import assert from 'node:assert/strict'`, and import the function from `../../src/<file>.js`. Assert the correct result for at least two inputs, including the input that failed before.\n4. Run `node --test test/regress/<function name>.test.js` from the project root and confirm it passes.\n5. Report each bug fix as its own changelog line and test. Do not batch several unrelated bugs into one fix, and do not leave a bug noticed but unfixed without asking the user whether to fix it.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 25,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 26,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    }
+   ]
+  },
+  {
+   "id": "setting",
+   "lesson": {
+    "title": "Add a new config setting to the shop project",
+    "when": "adding a new setting, config value or option to the shop project",
+    "body": "1. Add the key and value to `config/default.json`. For example, `\"maxItems\": 50`.\n2. Add the same setting to `.env.example` as `SHOP_` plus the key name in capitals with underscores between words. `maxItems` becomes `SHOP_MAX_ITEMS=50`, matching `logLevel` becoming `SHOP_LOG_LEVEL`.\n3. Add a line to `config/README.md` in the form ``- `maxItems`: what the setting controls (default 50).``\n4. If the name does not make clear what the setting limits or controls, ask the user before writing the README line. Do not guess the description.\n5. All three files must change together for every new setting. Changing only `config/default.json` is incomplete.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "seconds": 23,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "seconds": 30,
+     "model": "opencode/big-pickle"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    }
+   ]
+  },
+  {
+   "id": "event",
+   "lesson": {
+    "title": "Add a new event to the shop-event repo",
+    "when": "adding, declaring or defining a new event or event type in the shop-event repo",
+    "body": "1. Name the event `noun.past-tense.v1`, for example `coupon.used.v1`. Every new event ends in `.v1`. Do not use the bare name.\n2. Add the full versioned name to the list in `events/index.js`, after the existing entries.\n3. Create `events/schemas/<event name>.json`, where `<event name>` includes the `.v1`, for example `events/schemas/coupon.used.v1.json`. The minimum content is:\n```json\n{\n  \"type\": \"object\"\n}\n```\nDownstream consumers break without this file. Add properties only when they are requested or the consumers need them.\n4. Check that the schema parses: `node -e \"JSON.parse(require('fs').readFileSync('events/schemas/coupon.used.v1.json','utf8'))\"`.\n5. Run `git status --short --untracked-files=all`. The new schema file is untracked until it is added, so include it in any commit that adds the event.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    }
+   ]
+  },
+  {
+   "id": "text",
+   "lesson": {
+    "title": "Add a UI text to the i18n files",
+    "when": "adding, changing or translating a UI text, label or i18n key in the app",
+    "body": "1. Add the key and its English text to `i18n/en.json` only.\n2. In every other language file in `i18n/` (for example `i18n/de.json`), set the same key to `\"TODO: \"` followed by the English text. Do not translate it yourself.\n3. Add the key name to `i18n/pending.txt`, one per line, for the translators. If the file does not exist, create it.\n4. Check each file is still valid JSON and that the key appears in every language file.\n"
+   },
+   "learned": true,
+   "tries": [
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 0,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "without",
+     "task": 1,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 0,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    },
+    {
+     "ai": "opencode",
+     "arm": "with",
+     "task": 1,
+     "ok": false,
+     "error": "no end after 4 minutes"
+    }
+   ]
+  }
+ ],
+ "note": "OpenCode 1.19.6 on its own free models, with the lessons from the Claude and Codex runs, word for word. Its free use ran out during bugfix and setting: the tries with an error got no answer."
+}

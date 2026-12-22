@@ -1,0 +1,7 @@
+[
+  { "id": "B-3001", "customer": "Acme Ltd", "region": "US-TX", "placedOn": "2026-03-16", "items": [{ "sku": "KET-01", "qty": 2 }, { "sku": "FLT-01", "qty": 4 }] },
+  { "id": "B-3002", "customer": "Globex", "region": "GB", "placedOn": "2026-03-16", "items": [{ "sku": "MUG-01", "qty": 2 }, { "sku": "GRN-01", "qty": 3 }] },
+  { "id": "B-3003", "customer": "Initech", "region": "US-CA", "placedOn": "2026-03-16", "items": [{ "sku": "MUG-01", "qty": 5 }, { "sku": "TEA-01", "qty": 2 }] },
+  { "id": "B-3004", "customer": "Ann Lee", "region": "CA-ON", "placedOn": "2026-03-17", "items": [{ "sku": "KET-01", "qty": 1 }, { "sku": "TEA-01", "qty": 3 }] },
+  { "id": "B-3005", "customer": "Bo Chen", "region": "DE", "placedOn": "2026-03-17", "items": [{ "sku": "MUG-01", "qty": 3 }] }
+]

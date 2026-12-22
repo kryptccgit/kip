@@ -1,0 +1,7 @@
+order_id,customer,region,sku,qty,coupons,placed_on,express
+C-4001,"Lee, Ann",US-CA,MUG-01,2,WELCOME10,2026-03-02,
+C-4001,"Lee, Ann",US-CA,TEA-01,3,WELCOME10,2026-03-02,
+C-4002,Globex,GB,KET-01,1,,2026-03-03,yes
+C-4003,"The ""Tea"" Shop",DE,BK-01,2,SPRING15;FIVEOFF,2026-03-03,
+C-4002,Globex,GB,FLT-01,5,,2026-03-03,yes
+C-4004,Initech,US-TX,TEA-02,2,,2026-03-04,

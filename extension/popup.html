@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; width: 300px; background: #0b0b0f; color: #e8e8ee; font: 13px/1.45 system-ui, sans-serif; }
+  main { padding: 14px; }
+  h1 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+  .state { color: #9a9aa8; font-size: 12px; margin-bottom: 10px; }
+  .on { color: #6ee7b7; }
+  .note { color: #fcd34d; font-size: 12px; margin: 8px 0; }
+  input { box-sizing: border-box; width: 100%; padding: 7px 8px; border-radius: 8px; border: 1px solid #2a2a33; background: #121218; color: #fff; font: 12px ui-monospace, monospace; letter-spacing: .04em; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  button { flex: 1; padding: 7px 8px; border-radius: 8px; border: 1px solid #2a2a33; background: #1a1a22; color: #e8e8ee; font: inherit; cursor: pointer; }
+  button.primary { background: linear-gradient(90deg, #a855f7, #6366f1); border-color: transparent; color: #fff; }
+  .hint { color: #7a7a88; font-size: 11px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Kip Agent for Chrome</h1>
+  <div class="state" id="state">…</div>
+  <div class="note" id="note" hidden></div>
+  <input id="code" placeholder="Pairing code from Kip Agent" autocomplete="off" spellcheck="false" />
+  <div class="row">
+    <button class="primary" id="save">Save</button>
+    <button id="take" hidden>Use this browser</button>
+  </div>
+  <div class="hint">The code is in Kip Agent: Settings, Connectors, Chrome. Paste it once; both sides then prove they hold it each time they connect.</div>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

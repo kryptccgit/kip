@@ -1,0 +1,11 @@
+{
+  "id": "A-2002",
+  "customer": "Carla Diaz",
+  "region": "CA-ON",
+  "placedOn": "2026-03-12",
+  "items": [
+    { "sku": "BAG-25", "qty": 2 },
+    { "sku": "CAST-01", "qty": 3 },
+    { "sku": "COF-01", "qty": 1 }
+  ]
+}

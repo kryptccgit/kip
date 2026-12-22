@@ -1,0 +1,9 @@
+[
+  { "code": "WELCOME10", "rule": { "type": "percent", "bp": 1000 } },
+  { "code": "SPRING15", "rule": { "type": "percent", "bp": 1500 }, "expires": "2026-05-31" },
+  { "code": "FIVEOFF", "rule": { "type": "fixed", "cents": 500 }, "minSubtotalCents": 3000 },
+  { "code": "TEATIME", "rule": { "type": "percent", "bp": 2000, "category": "food" } },
+  { "code": "MUG3FOR2", "rule": { "type": "bogo", "sku": "MUG-01", "buy": 2, "get": 1 } },
+  { "code": "VIP25", "rule": { "type": "percent", "bp": 2500 }, "stackable": false },
+  { "code": "WINTER5", "rule": { "type": "fixed", "cents": 500 }, "expires": "2025-12-31" }
+]

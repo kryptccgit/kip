@@ -1,0 +1,17 @@
+{
+  "name": "parcel-fulfilment",
+  "version": "0.9.0",
+  "description": "Order fulfilment library: pricing, tax, shipping, inventory, reports",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "parcel": "bin/parcel.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

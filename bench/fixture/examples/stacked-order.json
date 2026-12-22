@@ -1,0 +1,13 @@
+{
+  "id": "A-2003",
+  "customer": "Bo Chen",
+  "region": "DE",
+  "placedOn": "2026-04-14",
+  "items": [
+    { "sku": "SCL-01", "qty": 3 },
+    { "sku": "MUG-01", "qty": 1 },
+    { "sku": "TSH-01", "qty": 2 },
+    { "sku": "BK-02", "qty": 1 }
+  ],
+  "coupons": ["WELCOME10", "SPRING15"]
+}

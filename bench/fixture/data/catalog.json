@@ -1,0 +1,39 @@
+[
+  { "sku": "MUG-01", "name": "Ceramic mug", "priceCents": 1450, "weightGrams": 350, "category": "housewares" },
+  { "sku": "MUG-02", "name": "Travel mug", "priceCents": 2400, "weightGrams": 420, "category": "housewares" },
+  { "sku": "CAST-01", "name": "Cast iron teapot", "priceCents": 6499, "weightGrams": 2000, "category": "housewares" },
+  { "sku": "TEA-01", "name": "Breakfast tea, 100 g", "priceCents": 899, "weightGrams": 120, "category": "food" },
+  { "sku": "TEA-02", "name": "Green tea, 250 g", "priceCents": 1299, "weightGrams": 270, "category": "food" },
+  { "sku": "COF-01", "name": "Coffee beans, 1 kg", "priceCents": 2499, "weightGrams": 1000, "category": "food" },
+  { "sku": "BAG-25", "name": "Bulk coffee beans, 2.5 kg", "priceCents": 5499, "weightGrams": 2500, "category": "food" },
+  { "sku": "BK-01", "name": "A field guide to tea", "priceCents": 2250, "weightGrams": 650, "category": "books" },
+  { "sku": "BK-02", "name": "Brewing at home", "priceCents": 1875, "weightGrams": 480, "category": "books" },
+  { "sku": "TSH-01", "name": "T-shirt", "priceCents": 1999, "weightGrams": 220, "category": "clothing" },
+  { "sku": "HOD-01", "name": "Hoodie", "priceCents": 4999, "weightGrams": 700, "category": "clothing" },
+  { "sku": "KET-01", "name": "Electric kettle", "priceCents": 5999, "weightGrams": 1500, "category": "appliances" },
+  { "sku": "GRN-01", "name": "Burr grinder", "priceCents": 8999, "weightGrams": 2500, "category": "appliances" },
+  { "sku": "SCL-01", "name": "Kitchen scale", "priceCents": 2999, "weightGrams": 900, "category": "appliances" },
+  { "sku": "FLT-01", "name": "Paper filters, 100", "priceCents": 499, "weightGrams": 180, "category": "supplies" },
+  { "sku": "GFT-25", "name": "Gift card, $25", "priceCents": 2500, "weightGrams": 20, "category": "giftcard", "taxable": false },
+  {
+    "sku": "KIT-TEA",
+    "name": "Tea starter kit",
+    "priceCents": 2999,
+    "category": "bundle",
+    "components": [
+      { "sku": "MUG-01", "qty": 1 },
+      { "sku": "TEA-01", "qty": 2 }
+    ]
+  },
+  {
+    "sku": "KIT-BREW",
+    "name": "Home brewer's set",
+    "priceCents": 15999,
+    "category": "bundle",
+    "components": [
+      { "sku": "KET-01", "qty": 1 },
+      { "sku": "GRN-01", "qty": 1 },
+      { "sku": "COF-01", "qty": 1 }
+    ]
+  }
+]

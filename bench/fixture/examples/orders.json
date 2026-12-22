@@ -1,0 +1,628 @@
+[
+  {
+    "id": "A-1001",
+    "customer": "Dev Patel",
+    "region": "AU",
+    "placedOn": "2026-01-27",
+    "items": [{ "sku": "FLT-01", "qty": 3 }],
+    "coupons": ["TEATIME"],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-27" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-28" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-29" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-30" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-02-03" }
+    ]
+  },
+  {
+    "id": "A-1002",
+    "customer": "Globex",
+    "region": "CA-ON",
+    "placedOn": "2026-01-03",
+    "items": [{ "sku": "TEA-02", "qty": 2 }, { "sku": "CAST-01", "qty": 3 }],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-03" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-04" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-05" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-06" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-01-10" }
+    ]
+  },
+  {
+    "id": "A-1003",
+    "customer": "Initech",
+    "region": "FR",
+    "placedOn": "2026-01-05",
+    "items": [{ "sku": "KET-01", "qty": 2 }],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-05" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-06" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-07" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-08" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-01-12" }
+    ]
+  },
+  {
+    "id": "A-1004",
+    "customer": "Carla Diaz",
+    "region": "US-NY",
+    "placedOn": "2026-01-23",
+    "items": [
+      { "sku": "MUG-01", "qty": 1 },
+      { "sku": "MUG-02", "qty": 3 },
+      { "sku": "CAST-01", "qty": 2 }
+    ],
+    "coupons": ["WELCOME10"],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-23" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-24" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-25" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-26" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-01-30" }
+    ]
+  },
+  {
+    "id": "A-1005",
+    "customer": "Globex",
+    "region": "US-CA",
+    "placedOn": "2026-01-12",
+    "items": [{ "sku": "BAG-25", "qty": 3 }],
+    "coupons": ["TEATIME"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-12" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-13" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-14" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-15" }
+    ]
+  },
+  {
+    "id": "A-1006",
+    "customer": "Eve Moss",
+    "region": "CA-QC",
+    "placedOn": "2026-01-20",
+    "items": [{ "sku": "CAST-01", "qty": 3 }, { "sku": "SCL-01", "qty": 1 }],
+    "coupons": ["WELCOME10", "FIVEOFF"],
+    "status": "paid",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-20" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-21" }
+    ]
+  },
+  {
+    "id": "A-1007",
+    "customer": "Globex",
+    "region": "US-CA",
+    "placedOn": "2026-01-18",
+    "items": [
+      { "sku": "TSH-01", "qty": 1 },
+      { "sku": "HOD-01", "qty": 2 },
+      { "sku": "COF-01", "qty": 3 }
+    ],
+    "coupons": ["SPRING15", "TEATIME"],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-18" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-19" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-20" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-21" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-01-25" }
+    ]
+  },
+  {
+    "id": "A-1008",
+    "customer": "Hugo Brandt",
+    "region": "FR",
+    "placedOn": "2026-01-04",
+    "items": [
+      { "sku": "GFT-25", "qty": 3 },
+      { "sku": "COF-01", "qty": 2 },
+      { "sku": "TEA-01", "qty": 1 }
+    ],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-04" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-05" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-06" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-07" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-01-11" }
+    ]
+  },
+  {
+    "id": "A-1009",
+    "customer": "Finn Hale",
+    "region": "US-OR",
+    "placedOn": "2026-01-25",
+    "items": [{ "sku": "CAST-01", "qty": 2 }, { "sku": "SCL-01", "qty": 2 }],
+    "coupons": ["SPRING15", "TEATIME"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-25" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-26" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-27" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-28" }
+    ]
+  },
+  {
+    "id": "A-1010",
+    "customer": "Ann Lee",
+    "region": "US-CA",
+    "placedOn": "2026-01-14",
+    "items": [{ "sku": "BK-01", "qty": 5 }],
+    "coupons": ["MUG3FOR2"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-01-14" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-01-15" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-01-16" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-01-17" }
+    ]
+  },
+  {
+    "id": "A-1011",
+    "customer": "Carla Diaz",
+    "region": "FR",
+    "placedOn": "2026-02-08",
+    "items": [{ "sku": "HOD-01", "qty": 2 }, { "sku": "GRN-01", "qty": 3 }],
+    "coupons": ["MUG3FOR2"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-08" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-09" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-10" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-11" }
+    ]
+  },
+  {
+    "id": "A-1012",
+    "customer": "Hugo Brandt",
+    "region": "GB",
+    "placedOn": "2026-02-05",
+    "items": [{ "sku": "TSH-01", "qty": 3 }, { "sku": "MUG-01", "qty": 1 }],
+    "coupons": ["SPRING15", "TEATIME"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-05" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-06" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-07" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-08" }
+    ]
+  },
+  {
+    "id": "A-1013",
+    "customer": "Iris Novak",
+    "region": "US-WA",
+    "placedOn": "2026-02-16",
+    "items": [{ "sku": "BAG-25", "qty": 2 }],
+    "coupons": ["SPRING15"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-16" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-17" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-18" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-19" }
+    ]
+  },
+  {
+    "id": "A-1014",
+    "customer": "Gita Rao",
+    "region": "US-NY",
+    "placedOn": "2026-02-18",
+    "items": [{ "sku": "MUG-02", "qty": 2 }],
+    "coupons": ["SPRING15", "TEATIME"],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-18" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-19" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-20" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-21" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-02-25" }
+    ]
+  },
+  {
+    "id": "A-1015",
+    "customer": "Finn Hale",
+    "region": "DE",
+    "placedOn": "2026-02-05",
+    "items": [{ "sku": "BK-01", "qty": 2 }],
+    "coupons": ["SPRING15"],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-05" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-06" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-07" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-08" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-02-12" }
+    ]
+  },
+  {
+    "id": "A-1016",
+    "customer": "Dev Patel",
+    "region": "DE",
+    "placedOn": "2026-02-14",
+    "items": [{ "sku": "CAST-01", "qty": 2 }, { "sku": "BK-01", "qty": 2 }],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-14" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-15" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-16" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-17" }
+    ]
+  },
+  {
+    "id": "A-1017",
+    "customer": "Carla Diaz",
+    "region": "US-CA",
+    "placedOn": "2026-02-22",
+    "items": [
+      { "sku": "HOD-01", "qty": 2 },
+      { "sku": "KET-01", "qty": 3 },
+      { "sku": "FLT-01", "qty": 1 }
+    ],
+    "coupons": ["TEATIME"],
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-22" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-23" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-24" }
+    ]
+  },
+  {
+    "id": "A-1018",
+    "customer": "Dev Patel",
+    "region": "GB",
+    "placedOn": "2026-02-03",
+    "items": [{ "sku": "FLT-01", "qty": 2 }, { "sku": "KET-01", "qty": 3 }],
+    "express": true,
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-03" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-04" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-05" }
+    ]
+  },
+  {
+    "id": "A-1019",
+    "customer": "Dev Patel",
+    "region": "CA-QC",
+    "placedOn": "2026-02-18",
+    "items": [{ "sku": "BK-01", "qty": 3 }, { "sku": "BAG-25", "qty": 1 }],
+    "coupons": ["WELCOME10"],
+    "status": "paid",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-18" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-19" }
+    ]
+  },
+  {
+    "id": "A-1020",
+    "customer": "Finn Hale",
+    "region": "DE",
+    "placedOn": "2026-02-14",
+    "items": [{ "sku": "HOD-01", "qty": 3 }, { "sku": "CAST-01", "qty": 3 }],
+    "coupons": ["WELCOME10"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-02-14" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-02-15" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-02-16" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-02-17" }
+    ]
+  },
+  {
+    "id": "A-1021",
+    "customer": "Initech",
+    "region": "CA-QC",
+    "placedOn": "2026-03-20",
+    "items": [{ "sku": "KET-01", "qty": 3 }],
+    "coupons": ["WELCOME10"],
+    "status": "returned",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-20" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-21" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-22" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-03-23" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-03-27" },
+      { "event": "return", "from": "delivered", "to": "returned", "on": "2026-04-05" }
+    ]
+  },
+  {
+    "id": "A-1022",
+    "customer": "Globex",
+    "region": "GB",
+    "placedOn": "2026-03-10",
+    "items": [{ "sku": "KET-01", "qty": 1 }],
+    "coupons": ["FIVEOFF"],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-10" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-11" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-12" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-03-13" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-03-17" }
+    ]
+  },
+  {
+    "id": "A-1023",
+    "customer": "Iris Novak",
+    "region": "CA-ON",
+    "placedOn": "2026-03-26",
+    "items": [{ "sku": "TSH-01", "qty": 3 }],
+    "express": true,
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-26" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-27" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-28" }
+    ]
+  },
+  {
+    "id": "A-1024",
+    "customer": "Eve Moss",
+    "region": "US-CA",
+    "placedOn": "2026-03-27",
+    "items": [{ "sku": "TEA-01", "qty": 3 }],
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-27" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-28" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-29" }
+    ]
+  },
+  {
+    "id": "A-1025",
+    "customer": "Iris Novak",
+    "region": "US-WA",
+    "placedOn": "2026-03-23",
+    "items": [{ "sku": "GRN-01", "qty": 2 }],
+    "status": "delivered",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-23" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-24" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-25" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-03-26" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-03-30" }
+    ]
+  },
+  {
+    "id": "A-1026",
+    "customer": "Finn Hale",
+    "region": "FR",
+    "placedOn": "2026-03-20",
+    "items": [{ "sku": "HOD-01", "qty": 2 }, { "sku": "GRN-01", "qty": 3 }],
+    "status": "returned",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-20" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-21" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-22" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-03-23" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-03-27" },
+      { "event": "return", "from": "delivered", "to": "returned", "on": "2026-04-05" }
+    ]
+  },
+  {
+    "id": "A-1027",
+    "customer": "Iris Novak",
+    "region": "CA-ON",
+    "placedOn": "2026-03-15",
+    "items": [
+      { "sku": "CAST-01", "qty": 3 },
+      { "sku": "BK-02", "qty": 1 },
+      { "sku": "FLT-01", "qty": 2 }
+    ],
+    "coupons": ["WELCOME10"],
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-15" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-16" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-17" }
+    ]
+  },
+  {
+    "id": "A-1028",
+    "customer": "Initech",
+    "region": "US-CA",
+    "placedOn": "2026-03-17",
+    "items": [
+      { "sku": "GRN-01", "qty": 1 },
+      { "sku": "TEA-02", "qty": 1 },
+      { "sku": "TSH-01", "qty": 2 }
+    ],
+    "coupons": ["SPRING15"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-17" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-18" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-19" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-03-20" }
+    ]
+  },
+  {
+    "id": "A-1029",
+    "customer": "Iris Novak",
+    "region": "US-TX",
+    "placedOn": "2026-03-05",
+    "items": [{ "sku": "CAST-01", "qty": 1 }],
+    "coupons": ["WELCOME10", "FIVEOFF"],
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-05" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-06" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-07" }
+    ]
+  },
+  {
+    "id": "A-1030",
+    "customer": "Iris Novak",
+    "region": "US-WA",
+    "placedOn": "2026-03-20",
+    "items": [{ "sku": "GRN-01", "qty": 3 }, { "sku": "BK-01", "qty": 2 }],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-03-20" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-03-21" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-03-22" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-03-23" }
+    ]
+  },
+  {
+    "id": "A-1031",
+    "customer": "Iris Novak",
+    "region": "US-TX",
+    "placedOn": "2026-04-09",
+    "items": [{ "sku": "HOD-01", "qty": 2 }, { "sku": "SCL-01", "qty": 1 }],
+    "coupons": ["MUG3FOR2"],
+    "status": "returned",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-09" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-10" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-11" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-04-12" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-04-16" },
+      { "event": "return", "from": "delivered", "to": "returned", "on": "2026-04-25" }
+    ]
+  },
+  {
+    "id": "A-1032",
+    "customer": "Carla Diaz",
+    "region": "CA-QC",
+    "placedOn": "2026-04-09",
+    "items": [{ "sku": "MUG-02", "qty": 2 }],
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-09" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-10" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-11" }
+    ]
+  },
+  {
+    "id": "A-1033",
+    "customer": "Finn Hale",
+    "region": "US-WA",
+    "placedOn": "2026-04-07",
+    "items": [{ "sku": "HOD-01", "qty": 2 }],
+    "coupons": ["FIVEOFF"],
+    "status": "returned",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-07" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-08" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-09" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-04-10" },
+      { "event": "deliver", "from": "shipped", "to": "delivered", "on": "2026-04-14" },
+      { "event": "return", "from": "delivered", "to": "returned", "on": "2026-04-23" }
+    ]
+  },
+  {
+    "id": "A-1034",
+    "customer": "Iris Novak",
+    "region": "US-NY",
+    "placedOn": "2026-04-02",
+    "items": [{ "sku": "COF-01", "qty": 3 }],
+    "status": "packed",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-02" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-03" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-04" }
+    ]
+  },
+  {
+    "id": "A-1035",
+    "customer": "Dev Patel",
+    "region": "GB",
+    "placedOn": "2026-04-20",
+    "items": [
+      { "sku": "BK-02", "qty": 1 },
+      { "sku": "MUG-02", "qty": 3 },
+      { "sku": "GRN-01", "qty": 2 }
+    ],
+    "coupons": ["WELCOME10"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-20" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-21" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-22" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-04-23" }
+    ]
+  },
+  {
+    "id": "A-1036",
+    "customer": "Gita Rao",
+    "region": "US-CA",
+    "placedOn": "2026-04-11",
+    "items": [{ "sku": "GFT-25", "qty": 2 }, { "sku": "BK-01", "qty": 3 }],
+    "status": "cancelled",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-11" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-12" },
+      { "event": "cancel", "from": "paid", "to": "cancelled", "on": "2026-04-13" }
+    ]
+  },
+  {
+    "id": "A-1037",
+    "customer": "Finn Hale",
+    "region": "US-CA",
+    "placedOn": "2026-04-03",
+    "items": [{ "sku": "KET-01", "qty": 3 }],
+    "coupons": ["FIVEOFF"],
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-03" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-04" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-05" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-04-06" }
+    ]
+  },
+  {
+    "id": "A-1038",
+    "customer": "Gita Rao",
+    "region": "DE",
+    "placedOn": "2026-04-19",
+    "items": [
+      { "sku": "HOD-01", "qty": 1 },
+      { "sku": "COF-01", "qty": 1 },
+      { "sku": "GRN-01", "qty": 2 }
+    ],
+    "coupons": ["TEATIME"],
+    "express": true,
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-19" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-20" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-21" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-04-22" }
+    ]
+  },
+  {
+    "id": "A-1039",
+    "customer": "Gita Rao",
+    "region": "US-CA",
+    "placedOn": "2026-04-25",
+    "items": [{ "sku": "GRN-01", "qty": 1 }],
+    "coupons": ["WELCOME10"],
+    "express": true,
+    "status": "shipped",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-25" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-26" },
+      { "event": "pack", "from": "paid", "to": "packed", "on": "2026-04-27" },
+      { "event": "ship", "from": "packed", "to": "shipped", "on": "2026-04-28" }
+    ]
+  },
+  {
+    "id": "A-1040",
+    "customer": "Gita Rao",
+    "region": "US-WA",
+    "placedOn": "2026-04-22",
+    "items": [{ "sku": "TEA-01", "qty": 3 }],
+    "coupons": ["WELCOME10", "FIVEOFF"],
+    "status": "paid",
+    "history": [
+      { "event": "reserve", "from": "pending", "to": "reserved", "on": "2026-04-22" },
+      { "event": "pay", "from": "reserved", "to": "paid", "on": "2026-04-23" }
+    ]
+  }
+]

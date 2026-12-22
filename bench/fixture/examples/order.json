@@ -1,0 +1,12 @@
+{
+  "id": "A-2001",
+  "customer": "Ann Lee",
+  "region": "US-NY",
+  "placedOn": "2026-03-10",
+  "items": [
+    { "sku": "MUG-01", "qty": 3 },
+    { "sku": "TEA-02", "qty": 2 },
+    { "sku": "BK-02", "qty": 1 }
+  ],
+  "coupons": ["mug3for2", "welcome10"]
+}

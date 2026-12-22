@@ -1,0 +1,171 @@
+{
+  "name": "krypt-agent",
+  "productName": "Kip Agent",
+  "version": "0.9.0",
+  "description": "Kip Agent runs all your AI agents in one app: projects, threads, approvals and diffs, with Kip as chief of staff.",
+  "main": "dist-electron/main.js",
+  "homepage": "https://krypt.cc/kip",
+  "author": {
+    "name": "Krypt",
+    "email": "hi@krypt.cc",
+    "url": "https://krypt.cc"
+  },
+  "license": "Apache-2.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "dist": "vite build && electron-builder",
+    "dist:dir": "vite build && electron-builder --dir",
+    "test": "node tests/run.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.14.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.354",
+    "@lydell/node-pty": "^1.2.0-beta.18",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "agent-desktop": "1.4.1",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "sherpa-onnx-node": "2.0.4",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@samasante/liquid-glass": "^0.1.1",
+    "@types/katex": "^0.16.8",
+    "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.2.74",
+    "@types/react-dom": "^18.2.24",
+    "@types/three": "^0.170.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.2.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "@xyflow/react": "^13.1.0",
+    "autoprefixer": "^10.4.19",
+    "electron": "^45.1.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.21.5",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.368.0",
+    "mermaid": "^12.4.1",
+    "postcss": "^8.4.38",
+    "qrcode": "^1.5.4",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "tailwindcss": "^3.4.3",
+    "three": "^0.170.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.9",
+    "vite-plugin-electron": "^0.28.4",
+    "vite-plugin-electron-renderer": "^0.14.5",
+    "zustand": "^5.0.2"
+  },
+  "build": {
+    "appId": "cc.krypt.agent",
+    "productName": "Kip Agent",
+    "executableName": "krypt-agent",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "!dist-electron/**/*.map",
+      "resources/krypt.ico",
+      "resources/krypt.png",
+      "resources/krypt-cli.mjs",
+      "resources/desktop-helper.ps1",
+      "resources/ocr-helper.ps1",
+      "resources/speech-worker.cjs",
+      "package.json",
+      "!node_modules/agent-desktop/{lib,scripts}/**",
+      "!node_modules/agent-desktop/bin/agent-desktop",
+      "!node_modules/agent-desktop/bin/*.sha256"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/@anthropic-ai/claude-agent-sdk*/**",
+      "node_modules/@lydell/node-pty*/**",
+      "node_modules/sherpa-onnx-*/**",
+      "node_modules/agent-desktop/bin/**"
+    ],
+    "electronFuses": {
+      "runAsNode": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "publish": null,
+    "win": {
+      "files": [
+        "!node_modules/agent-desktop/bin/*{darwin,linux}*"
+      ],
+      "target": [
+        "nsis"
+      ],
+      "icon": "resources/krypt.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Kip_Agent_Setup_${version}.${ext}"
+    },
+    "mac": {
+      "files": [
+        "!node_modules/agent-desktop/bin/*{win32,linux}*"
+      ],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "resources/krypt-mac.png",
+      "category": "public.app-category.developer-tools",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Kip Agent uses the microphone only while you dictate a message."
+      },
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "artifactName": "Kip_Agent-${version}-${arch}.${ext}"
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "linux": {
+      "files": [
+        "!node_modules/agent-desktop/bin/*{win32,darwin}*"
+      ],
+      "target": [
+        "AppImage"
+      ],
+      "artifactName": "Kip_Agent-${version}-${arch}.${ext}",
+      "icon": "resources/krypt.png",
+      "category": "Development"
+    },
+    "extraResources": [
+      {
+        "from": "extension",
+        "to": "extension"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      }
+    ]
+  }
+}

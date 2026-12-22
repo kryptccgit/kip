@@ -1,0 +1,570 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  /* One glass material family. Live glass (SVG backdrop filter) and the CSS
+     frost share these, so a frosted card and a refracting hero read as the
+     same substance at different thicknesses. */
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 22px 44px -22px rgba(0, 0, 0, 0.8), 0 2px 8px -2px rgba(0, 0, 0, 0.4);
+  /* Mostly opaque on purpose: text on a card has to stay readable whatever the
+     backdrop behind it is doing. The rim and blur still read as glass. */
+  --glass-frost-bg: linear-gradient(160deg, rgba(20, 20, 24, 0.84), rgba(11, 11, 14, 0.9));
+  --glass-rim: linear-gradient(160deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05) 28%, rgba(255, 255, 255, 0.03) 72%, rgba(255, 255, 255, 0.07));
+  --glass-ease: cubic-bezier(0.34, 1.36, 0.42, 1);
+  /* The person's look (Settings, Appearance; src/lib/look.ts sets these). The values here are Krypt's own,
+     so a page drawn before the settings arrive looks right. Accent colours are "r g b" for rgb(var() / alpha). */
+  --k-a1: 99 102 241;
+  --k-a2: 168 85 247;
+  --k-a3: 236 72 153;
+  --k-a2-hex: #A855F7;
+  --k-bg: #07070A;
+  --k-void: #0A0A0F;
+  --k-blur: 16px;
+  --k-font-read: 'Chakra Petch', Inter, system-ui, -apple-system, sans-serif;
+  --k-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --k-read: 860px;
+  --k-gradient: linear-gradient(90deg, rgb(var(--k-a1)) 0%, rgb(var(--k-a2)) 50%, rgb(var(--k-a3)) 100%);
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    background-color: var(--k-void);
+    color: white;
+    font-family: 'Chakra Petch', Inter, system-ui, -apple-system, sans-serif;
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+  }
+  body {
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Kip's island is a see-through window: only the notch is drawn. */
+  html.island, html.island body, html.island #root {
+    background: transparent !important;
+    overflow: hidden;
+  }
+  ::selection {
+    background-color: rgba(255, 255, 255, 0.2);
+    color: white;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  /* Thin, dark scrollbar. */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  /* Where two scrollbars meet: a white square otherwise. */
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.2);
+  }
+}
+
+@layer utilities {
+  .text-krypt-gradient {
+    background-image: var(--k-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  /* The Krypt wordmark: the brand's own gradient, whatever accent the person picked. */
+  .text-krypt-brand {
+    background-image: linear-gradient(90deg, #6366F1 0%, #A855F7 50%, #EC4899 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .text-krypt-shimmer {
+    background-image: linear-gradient(90deg, #FFFFFF 0%, #D4D4D8 50%, #FFFFFF 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .glow-purple {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+  .checker {
+    background-image:
+      linear-gradient(45deg, rgba(255,255,255,0.04) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(255,255,255,0.04) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.04) 75%),
+      linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.04) 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  }
+  /* Headings: plain white. */
+  .glass-title {
+    color: #fff;
+  }
+}
+
+@layer components {
+  .input {
+    @apply w-full rounded-xl border border-white/10 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/30 focus:border-white/30;
+    /* Recessed glass: a dark well with an inner shadow, lit on focus. */
+    background-image: linear-gradient(180deg, rgba(4, 3, 10, 0.55), rgba(10, 9, 18, 0.45));
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+  }
+  .input:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+  .input:focus {
+    border-color: rgba(255, 255, 255, 0.3);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(255, 255, 255, 0.06);
+  }
+  .label {
+    @apply mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-krypt-muted;
+  }
+  kbd {
+    @apply rounded border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white/70;
+  }
+
+  /* The shared card (ui.tsx Card): CSS frost glass. A backdrop blur +
+     saturate, a hairline gradient rim (padding-box / border-box backgrounds,
+     so no extra element), an inner top highlight and a soft depth shadow.
+     Longhands, not the `background` shorthand, so a caller's bg-* colour
+     utility is not wiped. In this layer so border-* / shadow-* utilities a
+     page passes still win. */
+  .glass-card {
+    border: 1px solid transparent;
+    background-image: var(--glass-frost-bg), var(--glass-rim);
+    background-origin: padding-box, border-box;
+    background-clip: padding-box, border-box;
+    -webkit-backdrop-filter: blur(var(--k-blur)) saturate(1.45);
+    backdrop-filter: blur(var(--k-blur)) saturate(1.45);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+  }
+  .glass-card-hover {
+    transition: border-color 0.2s, box-shadow 0.25s, transform 0.25s var(--glass-ease);
+  }
+  .glass-card-hover:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+  }
+
+  /* A lighter pane for tiles that sit straight on the backdrop (platform
+     tiles): more of the backdrop shows through, same rim. */
+  .glass-tile {
+    border: 1px solid transparent;
+    background-image:
+      linear-gradient(160deg, rgba(26, 26, 31, 0.66), rgba(12, 12, 15, 0.78)),
+      var(--glass-rim);
+    background-origin: padding-box, border-box;
+    background-clip: padding-box, border-box;
+    -webkit-backdrop-filter: blur(14px) saturate(1.5);
+    backdrop-filter: blur(14px) saturate(1.5);
+    box-shadow: var(--glass-highlight), 0 16px 32px -20px rgba(0, 0, 0, 0.85);
+  }
+  .glass-tile:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 18px 36px -18px rgba(0, 0, 0, 0.9);
+  }
+
+  /* Small frosted capsules (sidebar footer controls). */
+  .glass-chip {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.02));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: border-color 0.2s, background-color 0.2s, color 0.2s, box-shadow 0.2s;
+  }
+  .glass-chip:hover {
+    border-color: rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 6px 16px -10px rgba(0, 0, 0, 0.8);
+  }
+
+  /* Buttons: frosted capsules (PrimaryButton / GhostButton). The hero
+     button on Home additionally gets live glass via GlassButton. */
+  .krypt-btn-primary {
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background-image:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 55%),
+      var(--k-gradient);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 8px 20px -10px rgba(0, 0, 0, 0.8);
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+  }
+  .krypt-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08) saturate(1.05);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 10px 24px -10px rgba(0, 0, 0, 0.85);
+  }
+  .krypt-btn-ghost {
+    border-color: rgba(255, 255, 255, 0.1);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.025));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 18px -10px rgba(0, 0, 0, 0.8);
+  }
+  .krypt-btn-ghost:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.2);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.04));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 22px -10px rgba(0, 0, 0, 0.85);
+  }
+  .krypt-btn-danger {
+    border-color: rgba(244, 63, 94, 0.42);
+    background-image: linear-gradient(180deg, rgba(244, 63, 94, 0.2), rgba(244, 63, 94, 0.07));
+    box-shadow: inset 0 1px 0 rgba(255, 180, 190, 0.14), 0 8px 20px -10px rgba(0, 0, 0, 0.8);
+  }
+  .krypt-btn-danger:hover:not(:disabled) {
+    border-color: rgba(244, 63, 94, 0.7);
+    background-image: linear-gradient(180deg, rgba(244, 63, 94, 0.28), rgba(244, 63, 94, 0.1));
+    box-shadow: inset 0 1px 0 rgba(255, 180, 190, 0.2), 0 10px 24px -10px rgba(0, 0, 0, 0.85);
+  }
+}
+
+/* ── Find in thread (components/FindBar.tsx) ──
+   Matches are ranges in the CSS highlight registry, not elements: the
+   transcript's DOM is never touched. Every match is a quiet wash; the one
+   the reader is on takes the accent. */
+::highlight(krypt-find) {
+  background-color: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+::highlight(krypt-find-current) {
+  background-color: rgb(var(--k-a2) / 0.8);
+  color: #fff;
+}
+
+/* ── The living backdrop (glass/GlassBackdrop.tsx) ──
+   Fixed, behind everything, static: near-black with one faint neutral light
+   from the top, a soft grid (so live glass has lines to bend), grain and a
+   vignette. No coloured glow. */
+.glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  background:
+    radial-gradient(1200px 720px at 50% -20%, rgba(255, 255, 255, 0.045), transparent 65%),
+    var(--k-bg);
+}
+/* The faint grid is what makes refraction VISIBLE: a smooth gradient bent by
+   a lens looks unchanged, a straight line bent by one doesn't. */
+.glass-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 56px 56px;
+  background-position: -1px -1px;
+  /* Softened so the lines read as texture, not rules. Static layer: the blur
+     rasterises once. */
+  filter: blur(1.4px);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 55% 30%, #000 25%, transparent 85%);
+  mask-image: radial-gradient(ellipse 80% 70% at 55% 30%, #000 25%, transparent 85%);
+}
+.glass-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.07;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+.glass-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 120% 95% at 50% 35%, transparent 55%, rgba(0, 0, 0, 0.72) 100%);
+}
+/* ── Glass surfaces ── */
+
+/* Live glass (the library's material) brings its own rim + top highlight;
+   this adds only the soft depth shadow so it sits ON the backdrop. */
+.glass-live {
+  box-shadow: var(--glass-shadow);
+}
+
+/* The frost fallback for GlassPanel: same family, no SVG filter. A tinted
+   panel replaces the background inline, so its hairline comes from the
+   inset ring in the shadow rather than the border-box gradient. */
+.glass-frost {
+  border: 1px solid transparent;
+  background:
+    var(--glass-frost-bg) padding-box,
+    var(--glass-rim) border-box;
+  -webkit-backdrop-filter: blur(var(--k-blur)) saturate(1.5);
+  backdrop-filter: blur(var(--k-blur)) saturate(1.5);
+  box-shadow: var(--glass-highlight), inset 0 0 0 1px rgba(255, 255, 255, 0.06), var(--glass-shadow);
+}
+
+/* Recessed track under a segmented control's gliding lens. */
+.glass-track {
+  background: linear-gradient(180deg, rgba(4, 3, 10, 0.5), rgba(14, 12, 24, 0.42));
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+/* The selection lens floats just above the labels: a tight contact shadow and
+   a hairline, not the deep card shadow. */
+.glass-live.glass-lens {
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+/* Frost fallback for a selection lens: it sits over its label, so the usual
+   frost blur would smear the text it marks. */
+.glass-frost.glass-lens {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 12px -6px rgba(0, 0, 0, 0.7);
+}
+
+.glass-live.glass-btn {
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.85);
+  transition: box-shadow 0.2s, filter 0.2s;
+}
+.glass-btn:hover {
+  filter: brightness(1.12);
+}
+.glass-live.glass-btn-primary {
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.85);
+}
+.glass-live.glass-btn-primary:hover {
+  box-shadow: 0 12px 26px -12px rgba(0, 0, 0, 0.9);
+}
+.glass-btn-primary > button {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 55%);
+}
+.glass-live.glass-btn-danger {
+  box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.45), 0 10px 24px -12px rgba(0, 0, 0, 0.85);
+}
+.glass-live.glass-btn-active {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.glass-frost.glass-btn {
+  border-color: transparent;
+}
+
+/* GlassSwitch hides its real <input> visually; keyboard focus still needs to
+   show up somewhere, so ring the whole control. */
+.mac-glass-control:has(input:focus-visible) {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 3px;
+}
+
+/* Flat visuals (Setup > Performance): no glass blur anywhere and no moving or textured backdrop. The lightest look
+   for weak graphics cards and for many profile windows at once; layout and colours stay the same. */
+html.perf-flat *,
+html.perf-flat *::before,
+html.perf-flat *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.perf-flat .glass-grid,
+html.perf-flat .glass-grain,
+html.look-nogrid .glass-grid,
+html.look-nograin .glass-grain {
+  display: none;
+}
+
+/* ── The person's look (Settings, Appearance; src/lib/look.ts) ── */
+
+/* A light accent (Graphite, or light colours of their own): dark text on it, or white text would vanish.
+   Higher specificity than the text-white utility the buttons carry. */
+html.accent-light .krypt-btn-primary,
+html.accent-light .glass-btn-primary button {
+  color: #0A0A0F !important;
+  text-shadow: none !important;
+}
+html.accent-light .krypt-btn-primary svg { color: #0A0A0F; }
+
+/* Replies and your own messages in the reading font; code keeps its own. */
+.k-read { font-family: var(--k-font-read); }
+.k-read code, .k-read pre, .k-read kbd { font-family: var(--k-font-mono); }
+/* A long path or address in a reply wraps instead of pushing the column wide (seen with Kip's project list). Paragraphs,
+   list items and headings only: code blocks keep their own scroll and table cells their width. */
+.k-read p, .k-read li, .k-read h1, .k-read h2, .k-read h3, .k-read h4, .k-read blockquote { overflow-wrap: anywhere; }
+
+/* Tighter corners. Round things (switches, dots, avatars) stay round. */
+html.look-tight .rounded-3xl, html.look-tight .rounded-2xl { border-radius: 8px; }
+html.look-tight .rounded-xl { border-radius: 6px; }
+html.look-tight .rounded-lg { border-radius: 4px; }
+html.look-tight .rounded-md { border-radius: 3px; }
+
+/* Less motion: transitions and loops end at once. The person's computer setting can ask for this too. */
+html.look-still *,
+html.look-still *::before,
+html.look-still *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+html.perf-flat .animate-pulse,
+html.perf-flat .animate-ping {
+  animation: none;
+}
+
+/* Frameless window: the top strip drags the window; controls inside it opt out. */
+/* A setting a search result or an Overview line led to: marked for a moment (HubPage.tsx). */
+.hub-found { border-radius: 6px; box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.12); transition: box-shadow 0.4s, background 0.4s; }
+
+/* Streamer mode (src/lib/screen.ts, src/lib/mask.ts): what must not be read off a shared screen is blurred where it stands:
+   what is tagged so, a field that names the person, and small pictures (a screenshot can show anything; a click opens it clear). */
+html[data-sharing] [data-private], html[data-sharing] [data-shot] { filter: blur(9px); user-select: none; }
+[data-masked] { filter: blur(6px); }
+
+.drag { -webkit-app-region: drag; }
+.drag button, .drag input, .drag select, .drag a, .no-drag { -webkit-app-region: no-drag; }
+/* A drag zone takes the mouse from anything drawn over it, whatever its z-index: the window moves instead of
+   the click landing. So everything that floats above the page (dialogs, menus, and whatever is portaled to
+   body) says no-drag itself. Without this, Settings can't be clicked while the welcome screen is behind it. */
+body > :not(#root), [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"] { -webkit-app-region: no-drag; }
+/* A drawing that spills outside its clipped box (Kip's canvas on the home card reaches up behind Help) inherits drag
+   and, coming later in the page, takes the click from the button under it. region-none drops its own region. */
+.region-none { -webkit-app-region: none; }
+
+/* ── Reading (components/Markdown.tsx) ──
+   Code colours for highlight.js tokens: a muted, low-saturation set that sits on the near-black
+   code well. No library theme file. Plain code keeps the block's own text colour. */
+.md-code .hljs-comment,
+.md-code .hljs-quote,
+.md-code .hljs-meta .hljs-comment { color: #6e6e79; }
+.md-code .hljs-keyword,
+.md-code .hljs-selector-tag,
+.md-code .hljs-tag,
+.md-code .hljs-name,
+.md-code .hljs-doctag { color: #8fa3c4; }
+.md-code .hljs-string,
+.md-code .hljs-regexp,
+.md-code .hljs-char.escape_,
+.md-code .hljs-template-tag,
+.md-code .hljs-meta .hljs-string { color: #9bb39a; }
+.md-code .hljs-number,
+.md-code .hljs-literal,
+.md-code .hljs-symbol,
+.md-code .hljs-bullet { color: #c9b58a; }
+.md-code .hljs-title,
+.md-code .hljs-section,
+.md-code .hljs-selector-id,
+.md-code .hljs-selector-class { color: #d3dae6; }
+.md-code .hljs-type,
+.md-code .hljs-built_in,
+.md-code .hljs-title.class_,
+.md-code .hljs-title.class_.inherited__ { color: #86b0ae; }
+.md-code .hljs-attr,
+.md-code .hljs-attribute,
+.md-code .hljs-property,
+.md-code .hljs-variable,
+.md-code .hljs-template-variable,
+.md-code .hljs-selector-attr,
+.md-code .hljs-selector-pseudo { color: #b4bcc8; }
+.md-code .hljs-meta,
+.md-code .hljs-meta .hljs-keyword,
+.md-code .hljs-operator,
+.md-code .hljs-punctuation { color: #9a9aa4; }
+.md-code .hljs-subst,
+.md-code .hljs-params { color: inherit; }
+.md-code .hljs-addition { color: #a7c7a5; background-color: rgba(16, 185, 129, 0.1); }
+.md-code .hljs-deletion { color: #d9a3a3; background-color: rgba(244, 63, 94, 0.1); }
+/* Vivid: the same roles, brighter. Plain: one colour for code, comments dimmed. */
+html.code-vivid .md-code .hljs-comment, html.code-vivid .md-code .hljs-quote { color: #7d7d8c; font-style: italic; }
+html.code-vivid .md-code .hljs-keyword, html.code-vivid .md-code .hljs-selector-tag, html.code-vivid .md-code .hljs-tag, html.code-vivid .md-code .hljs-name, html.code-vivid .md-code .hljs-doctag { color: #c792ea; }
+html.code-vivid .md-code .hljs-string, html.code-vivid .md-code .hljs-regexp, html.code-vivid .md-code .hljs-template-tag, html.code-vivid .md-code .hljs-meta .hljs-string { color: #a5e075; }
+html.code-vivid .md-code .hljs-number, html.code-vivid .md-code .hljs-literal, html.code-vivid .md-code .hljs-symbol, html.code-vivid .md-code .hljs-bullet { color: #f78c6c; }
+html.code-vivid .md-code .hljs-title, html.code-vivid .md-code .hljs-section, html.code-vivid .md-code .hljs-selector-id, html.code-vivid .md-code .hljs-selector-class { color: #82aaff; }
+html.code-vivid .md-code .hljs-type, html.code-vivid .md-code .hljs-built_in, html.code-vivid .md-code .hljs-title.class_ { color: #ffcb6b; }
+html.code-vivid .md-code .hljs-attr, html.code-vivid .md-code .hljs-attribute, html.code-vivid .md-code .hljs-property, html.code-vivid .md-code .hljs-variable, html.code-vivid .md-code .hljs-template-variable { color: #89ddff; }
+html.code-plain .md-code [class^="hljs-"], html.code-plain .md-code [class*=" hljs-"] { color: #c9c9d1; }
+html.code-plain .md-code .hljs-comment, html.code-plain .md-code .hljs-quote { color: #6e6e79; }
+html.code-plain .md-code .hljs-addition { color: #a7c7a5; }
+html.code-plain .md-code .hljs-deletion { color: #d9a3a3; }
+.md-code .hljs-emphasis { font-style: italic; }
+.md-code .hljs-strong { font-weight: 600; }
+.md-code .hljs-link { text-decoration: underline; }
+
+/* A drawn Mermaid diagram: centred, never wider than the reply. */
+.md-mermaid svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+/* KaTeX: the reply's own size and colour; a long display formula scrolls inside its own line. */
+.katex { font-size: 1.08em; }
+.md-math .katex-display { margin: 0.35em 0; }
+
+/* Thread outline: the message just jumped to, for a moment. */
+.outline-hit > .glass-tile, .outline-hit > .glass-card { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.35); transition: box-shadow 0.3s; }
+
+/* A thread row reached with the keyboard (Sidebar rowKeys): a thin accent edge, no glow. */
+[data-thread-row]:focus { outline: none; }
+[data-thread-row]:focus-visible { outline: 1px solid rgb(var(--k-a2) / 0.6); outline-offset: -1px; }
+
+/* The workflow canvas (FlowCanvas.tsx): React Flow on the near-black backdrop, its controls frosted like the rest. */
+.krypt-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: rgba(255, 255, 255, 0.4);
+  --xy-connectionline-stroke: rgb(var(--k-a2));
+  --xy-connectionline-stroke-width: 1.6;
+  --xy-controls-button-background-color: rgba(17, 17, 26, 0.9);
+  --xy-controls-button-background-color-hover: rgba(255, 255, 255, 0.08);
+  --xy-controls-button-color: rgba(255, 255, 255, 0.7);
+  --xy-controls-button-color-hover: #fff;
+  --xy-controls-button-border-color: rgba(255, 255, 255, 0.08);
+  --xy-controls-box-shadow: none;
+  --xy-selection-background-color: rgb(var(--k-a2) / 0.08);
+  --xy-selection-border: 1px dashed rgb(var(--k-a2) / 0.6);
+  font-family: inherit;
+}
+.krypt-flow .react-flow__controls {
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.krypt-flow .react-flow__node:focus-visible {
+  outline: none;
+}
+.krypt-flow .react-flow__edge.selected .react-flow__edge-path {
+  filter: none;
+}
+
+/* The home screen's usage slider: a thin track filled with the accent, a light thumb. */
+.krypt-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+.krypt-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgb(var(--k-a1)), rgb(var(--k-a2)), rgb(var(--k-a3)));
+  opacity: 0.85;
+}
+.krypt-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 999px;
+  background: #fff;
+  border: 3px solid rgb(var(--k-a2));
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
+}
+.krypt-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid rgb(255 255 255 / 0.6);
+  outline-offset: 2px;
+}
+
+/* The faint text steps, lifted so small text reads: white at 35% on this near-black is about 3:1, and 4.5:1 is the
+   usual floor. The steps stay in order. Icons that use them get the same. Hover and focus colours still win. */
+.text-white\/25 { color: rgb(255 255 255 / 0.46); }
+.text-white\/30 { color: rgb(255 255 255 / 0.48); }
+.text-white\/35 { color: rgb(255 255 255 / 0.5); }
+.text-white\/40 { color: rgb(255 255 255 / 0.52); }
+.text-white\/45 { color: rgb(255 255 255 / 0.55); }
+.text-white\/50 { color: rgb(255 255 255 / 0.58); }
+.placeholder\:text-white\/30::placeholder { color: rgb(255 255 255 / 0.48); }
+
+/* While a text field has the focus, Y and N type: the answer buttons do not show a key that would not work. */
+body:has(textarea:focus, input:focus) [data-answer-key] {
+  display: none;
+}

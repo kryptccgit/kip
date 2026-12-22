@@ -1,0 +1,20 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.log
+
+# Never commit secrets or machine-local settings
+.env
+.env.*
+*.pem
+*.pfx
+*.p12
+.claude/settings.local.json
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tsbuildinfo
+release-test/

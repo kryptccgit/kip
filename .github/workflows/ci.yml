@@ -1,0 +1,40 @@
+# Every push to main and every pull request: types, the unit tests and the build, on the three systems the app is
+# packaged for. The tests (tests/*.test.ts) run real git, SQLite and file writes on each system; they do not launch
+# the window or call a model, so they prove less than a run of the app does.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A pull request from a fork runs this with a read-only token and no secrets. Keep it that way:
+# never pull_request_target here, and nothing in this file needs to write.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, test and build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
