@@ -2,6 +2,7 @@
 // Run by .github/workflows/release.yml on Windows, macOS and Linux before a draft release is opened. No model is called.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -16,7 +17,10 @@ const image = at.endsWith('.AppImage');
 const exe = (image ? [at] : spots.map((s) => path.join(at, s))).find((f) => fs.existsSync(f));
 if (!exe) { console.error(image ? `No file ${at}` : `No app in ${at}: looked for ${spots.join(', ')}`); process.exit(1); }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'krypt-smoke-'));
-const PORT = 9955;
+// A free port each time: the release runs this twice in a row, and the first app may still be letting go of its own.
+const PORT = await new Promise((r, j) => {
+  const s = net.createServer().once('error', j).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); });
+});
 const args = [`--user-data-dir=${data}`, '--hidden', `--remote-debugging-port=${PORT}`];
 // A CI machine's user namespaces are locked down; this is the test machine's sandbox, not what people run.
 // Not for the AppImage: its launcher decides that itself, and that has to work.
@@ -50,4 +54,5 @@ for (let i = 0; i < 90 && !ok && gone === null; i++) {
 }
 console.log(ok ? `The app opened: ${last}` : `The app did not open its first screen${gone === null ? '' : ` (it ended with ${gone})`}: ${last}\n${out.slice(-4000)}`);
 if (process.platform === 'win32') try { execFileSync('taskkill', ['/pid', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ } else app.kill('SIGKILL');
+for (let i = 0; i < 50 && gone === null && app.signalCode === null; i++) await sleep(100);
 process.exit(ok ? 0 : 1);
