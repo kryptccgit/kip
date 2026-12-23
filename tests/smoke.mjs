@@ -9,13 +9,14 @@ import path from 'node:path';
 const at = path.resolve(process.argv[2] ?? 'release');
 const spots = {
   win32: ['win-unpacked/krypt-agent.exe'],
-  darwin: ['mac-arm64/Kip Agent.app/Contents/MacOS/krypt-agent', 'mac-arm64/Kip Agent.app/Contents/MacOS/Kip Agent'],
+  // The name people see in Applications: mac.executableName in package.json sets it, and any other name must fail here.
+  darwin: ['mac-arm64/Kip Agent.app/Contents/MacOS/Kip Agent'],
   linux: ['linux-unpacked/krypt-agent'],
 }[process.platform];
 // The AppImage is what people open on Linux: its own start-up needs more of the system than the folder does.
 const image = at.endsWith('.AppImage');
 const exe = (image ? [at] : spots.map((s) => path.join(at, s))).find((f) => fs.existsSync(f));
-if (!exe) { console.error(image ? `No file ${at}` : `No app in ${at}: looked for ${spots.join(', ')}`); process.exit(1); }
+if (!exe) { console.error(image ? `No file ${at}` : `No app in ${at}: looked for ${spots.join(', ')}. There: ${fs.existsSync(at) ? fs.readdirSync(at).flatMap((d) => (/^mac/.test(d) ? fs.readdirSync(path.join(at, d)).map((x) => `${d}/${x}`) : [d])).join(', ') : 'nothing'}`); process.exit(1); }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'krypt-smoke-'));
 // A free port each time: the release runs this twice in a row, and the first app may still be letting go of its own.
 const PORT = await new Promise((r, j) => {

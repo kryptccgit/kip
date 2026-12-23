@@ -122,6 +122,7 @@
       "artifactName": "Kip_Agent_Setup_${version}.${ext}"
     },
     "mac": {
+      "executableName": "Kip Agent",
       "files": [
         "!node_modules/agent-desktop/bin/*{win32,linux}*"
       ],
