@@ -86,7 +86,10 @@ jobs:
 
   draft:
     name: Draft release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Also when one system is missing: GitHub can go a day without a free Mac, and that must not hold the others back.
+    # An app that did not open uploads no file, so it is not in the draft. The step below refuses one without Windows and Linux.
+    # When the Mac builds later (Re-run failed jobs), this runs again and adds its file to the same release.
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -105,6 +108,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           ls -l installers
+          ls installers/*.exe installers/*.AppImage
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Only files it does not have yet: what people may have downloaded already is never swapped.
+            have=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+            for f in installers/*; do
+              if ! grep -qxF "$(basename "$f")" <<<"$have"; then gh release upload "$GITHUB_REF_NAME" "$f"; fi
+            done
+            exit 0
+          fi
           # The first-open steps go above the notes GitHub writes. Keep them the same as the README's Download section.
           cat > notes.md <<'NOTES'
           This is a beta. The files are not signed with a paid certificate, so Windows and macOS warn the first time you open the app.
@@ -115,4 +127,7 @@ jobs:
 
           The Mac and Linux builds have only passed an automatic start test. Tell us what breaks: https://discord.gg/muzFKR657F
           NOTES
+          if ! ls installers/*.dmg >/dev/null 2>&1; then
+            printf '\n**The Mac file is not here yet.** It is added to this release when it is built.\n' >> notes.md
+          fi
           gh release create "$GITHUB_REF_NAME" installers/* --draft --verify-tag --title "Kip Agent ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
