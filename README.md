@@ -89,6 +89,7 @@ What one agent finds out, every other one can look up. The notes are plain Markd
 - **Trimming with a way back.** Long tool output is shortened before the model sees it, and the agent can read the rest back when it needs it. Long files are outlined first.
 - **A usage scan for your own models.** Any model you connect does a few small tasks, the app checks the results, and the cheapest settings that still passed are kept for that model alone. It can also compare your models and offer the cheapest that work for Auto. It spends your tokens, so it shows an estimate first and starts only from its button.
 - **Limits where you can see them.** The sidebar has a ring for every AI you use: plan limits for Claude, Codex, Krypt Code, OpenCode, MiniMax and Z.ai, balances for OpenRouter, DeepSeek and Kimi, and Kip's own token count for the rest. Point at one for its 5-hour, weekly and monthly numbers.
+- **A command line.** `kip new my-project "fix the failing test" --wait` starts a thread on any AI you have and waits for it. `kip status`, `kip read` and `kip send` do the rest, for scripts and other agents. Kip has to be open. Settings, General puts `kip` on your PATH.
 - **Failover.** When a model runs out, the thread moves to the backup you chose and carries on. Free models rotate between services on your one key for each. Accounts are never rotated, and a service's own limits are never worked around.
 
 One measured run so far, 24 coding tasks with hidden checks, cost per passed task against plain Claude Code on Opus 5.5:

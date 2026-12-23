@@ -13,7 +13,7 @@ import * as kip from './kip';
 import * as overview from './overview';
 import * as store from './store';
 
-// The krypt command line tool: start, follow and read threads from scripts.
+// The kip command line tool: start, follow and read threads from scripts.
 // A server on 127.0.0.1 (a new port and token every start, written to
 // userData/cli.json, which only this user can read) and the command itself in
 // userData/bin. It can't answer approvals, the threads it starts get no more
@@ -39,18 +39,20 @@ const dataDir = (): string => app.getPath('userData');
 export const folder = (): string => path.join(dataDir(), 'bin');
 const connFile = (): string => path.join(dataDir(), 'cli.json');
 /** The script, from the app's resources (inside the asar once packaged: fs reads it there). */
-const scriptSource = (): string => path.join(__dirname, '../resources/krypt-cli.mjs');
+const scriptSource = (): string => path.join(__dirname, '../resources/kip-cli.mjs');
 
 /** The command and its launchers: node when it is installed, else this app's own runtime. */
 function install(): void {
   const dir = folder();
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'krypt.mjs'), fs.readFileSync(scriptSource(), 'utf8'));
+  // It was called krypt before 0.9.0 was public. That is Krypt Code's command, and this folder may come first on the PATH.
+  for (const old of ['krypt', 'krypt.cmd', 'krypt.mjs']) fs.rmSync(path.join(dir, old), { force: true });
+  fs.writeFileSync(path.join(dir, 'kip.mjs'), fs.readFileSync(scriptSource(), 'utf8'));
   const exe = process.execPath;
   if (process.platform === 'win32') {
-    fs.writeFileSync(path.join(dir, 'krypt.cmd'), windowsLauncher(dir, exe));
+    fs.writeFileSync(path.join(dir, 'kip.cmd'), windowsLauncher(dir, exe));
   } else {
-    const f = path.join(dir, 'krypt');
+    const f = path.join(dir, 'kip');
     fs.writeFileSync(f, shLauncher(dir, exe));
     fs.chmodSync(f, 0o755);
   }
@@ -109,9 +111,9 @@ async function handle(cmd: string, b: Body): Promise<unknown> {
       return { threads: list };
     }
     case 'new': {
-      if (!str(b.project)) throw usage('Say which project. krypt projects lists them.');
+      if (!str(b.project)) throw usage('Say which project. kip projects lists them.');
       const p = kip.findProject(str(b.project));
-      if (!p) throw usage(`No project matches "${str(b.project)}". krypt projects lists them.`);
+      if (!p) throw usage(`No project matches "${str(b.project)}". kip projects lists them.`);
       if (!str(b.prompt)) throw usage('Say what the thread should do.');
       const who = kip.pickAgent(str(b.agent) || undefined, str(b.model) || undefined);
       if (typeof who === 'string') throw usage(who);
@@ -131,8 +133,8 @@ async function handle(cmd: string, b: Body): Promise<unknown> {
       if (!str(b.message)) throw usage('The message is empty.');
       // Like Kip's message_thread, the phone and linked computers: a thread the person gave more freedom than the cap takes messages from the window only.
       const cap = kip.capMode('bypassPermissions');
-      if (kip.RANK.indexOf(t.mode) > kip.RANK.indexOf(cap)) throw failed(`"${t.title}" runs in a freer mode (${MODES.find((m) => m.id === t.mode)?.label ?? t.mode}) than the krypt command may use. Send it from the window.`, 409);
-      if (acp.freerThan(t, cap)) throw failed(`"${t.title}" has its agent in a freer mode (${t.agent?.modes.find((m) => m.id === t.agent?.mode)?.name ?? t.agent?.mode}) than the krypt command may use. Send it from the window.`, 409);
+      if (kip.RANK.indexOf(t.mode) > kip.RANK.indexOf(cap)) throw failed(`"${t.title}" runs in a freer mode (${MODES.find((m) => m.id === t.mode)?.label ?? t.mode}) than the kip command may use. Send it from the window.`, 409);
+      if (acp.freerThan(t, cap)) throw failed(`"${t.title}" has its agent in a freer mode (${t.agent?.modes.find((m) => m.id === t.agent?.mode)?.name ?? t.agent?.mode}) than the kip command may use. Send it from the window.`, 409);
       const queued = deps.isRunning(t.id);
       await deps.submit(t.id, str(b.message));
       return { id: t.id, queued };
@@ -154,7 +156,7 @@ async function handle(cmd: string, b: Body): Promise<unknown> {
       return { automations: store.automations().filter((a) => a.projectId !== KIP).map((a) => ({ id: a.id, name: a.name, enabled: a.enabled, project: store.project(a.projectId)?.name ?? '', nextRun: a.nextRun ?? null })) };
     case 'run': {
       const want = str(b.automation).toLowerCase();
-      if (!want) throw usage('Say which automation. krypt automations lists them.');
+      if (!want) throw usage('Say which automation. kip automations lists them.');
       const list = store.automations().filter((a) => a.projectId !== KIP);
       const a = list.find((x) => x.id === want || (want.length >= 6 && x.id.startsWith(want)) || x.name.toLowerCase() === want) ?? list.find((x) => x.name.toLowerCase().includes(want));
       if (!a) throw usage(`No automation "${str(b.automation)}".`);

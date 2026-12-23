@@ -80,7 +80,7 @@
       "!dist-electron/**/*.map",
       "resources/krypt.ico",
       "resources/krypt.png",
-      "resources/krypt-cli.mjs",
+      "resources/kip-cli.mjs",
       "resources/desktop-helper.ps1",
       "resources/ocr-helper.ps1",
       "resources/speech-worker.cjs",

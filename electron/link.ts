@@ -3,7 +3,7 @@
 // its own computers, so this speaks plain http and listens only on this computer's Tailscale address.
 // A link is made by typing a six-digit code one computer shows into the other; after that each side holds a long
 // random token for the other (secrets `link:out:<id>`; only a hash of the one it accepts, `link:in:<id>`).
-// What a linked computer may do here is what the krypt command may: start a thread (never freer than the person's
+// What a linked computer may do here is what the kip command may: start a thread (never freer than the person's
 // default mode, under the unattended limits and the spending ceiling), then read, message and stop the threads it
 // started; with settings.linkReach 'all' also the threads the phone page would list. It can never answer an
 // approval, change a setting, a rule, a goal or a mode, reach Kip's own thread or run an automation.

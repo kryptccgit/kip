@@ -21,7 +21,7 @@ export interface Deps {
   paused?(tid: string): void;
 }
 
-/** `held`: work that started by itself (PR Watch, Kip, the krypt command, a goal, a hook): the ceiling is checked again when it goes. */
+/** `held`: work that started by itself (PR Watch, Kip, the kip command, a goal, a hook): the ceiling is checked again when it goes. */
 type Queued = QueuedMessage & { held?: boolean };
 
 let deps: Deps;

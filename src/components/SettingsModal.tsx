@@ -482,7 +482,7 @@ function FailoverSection() {
   );
 }
 
-/** The krypt command: on or off, where it lives, and getting it on the PATH. */
+/** The kip command: on or off, where it lives, and getting it on the PATH. */
 function CliSection() {
   const on = useApp((s) => s.settings.cli);
   const save = useApp((s) => s.saveSettings);
@@ -494,12 +494,12 @@ function CliSection() {
     return () => clearTimeout(t);
   }, [on]);
   const win = window.krypt.platform === 'win32';
-  // Not ln -sf: another program's krypt command may already be there.
-  const link = st ? `sudo mkdir -p /usr/local/bin && sudo ln -s "${st.folder}/krypt" /usr/local/bin/krypt` : '';
+  // Not ln -sf: another program's kip command may already be there.
+  const link = st ? `sudo mkdir -p /usr/local/bin && sudo ln -s "${st.folder}/kip" /usr/local/bin/kip` : '';
   return (
     <>
       <div className="mt-6 text-xs font-semibold uppercase tracking-[0.18em] text-krypt-muted">Command line</div>
-      <Row label="The krypt command" hint="Start, follow and read threads from a terminal or a script: krypt new, krypt wait, krypt status. It can't answer approvals, and threads it starts get no more than your default permissions.">
+      <Row label="The kip command" hint="Start, follow and read threads from a terminal or a script: kip new, kip wait, kip status. It can't answer approvals, and threads it starts get no more than your default permissions.">
         <Toggle on={on} onChange={(v) => void save({ cli: v })} />
       </Row>
       {on && st && (
@@ -520,7 +520,7 @@ function CliSection() {
                     .addToPath()
                     .then((n) => {
                       setSt(n);
-                      toast(n.onPath ? 'ok' : 'warn', n.onPath ? 'Added. Open a new terminal and run krypt help.' : n.error ?? 'Could not add it.');
+                      toast(n.onPath ? 'ok' : 'warn', n.onPath ? 'Added. Open a new terminal and run kip help.' : n.error ?? 'Could not add it.');
                     })
                     .finally(() => setBusy(false));
                 }}

@@ -1,4 +1,4 @@
-// krypt: start, follow and read Kip Agent threads from a terminal or a script.
+// kip: start, follow and read Kip Agent threads from a terminal or a script.
 // Kip Agent copies this file into its data folder (bin/) and talks to it over
 // 127.0.0.1 with a token it writes beside that folder (cli.json) on each start.
 //
@@ -9,18 +9,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HELP = `krypt: drive Kip Agent threads from scripts.
+const HELP = `kip: drive Kip Agent threads from scripts.
 
-  krypt projects                          The projects in Kip Agent
-  krypt threads [--project P] [--active]  Threads, newest first
-  krypt new <project> <prompt> [--agent A] [--model M] [--mode plan|default|acceptEdits|auto] [--worktree] [--wait]
-  krypt send <thread> <message> [--wait]  Message a thread (waits for its turn if it is working)
-  krypt status <thread>                   What it is doing; the exit code says it too
-  krypt wait <thread> [--timeout S]       Wait until it finishes or needs you
-  krypt read <thread> [--last N]          Its messages, replies and tools
-  krypt stop <thread>                     Stop its turn
-  krypt automations                       The automations
-  krypt run <automation>                  Run an automation now
+  kip projects                          The projects in Kip Agent
+  kip threads [--project P] [--active]  Threads, newest first
+  kip new <project> <prompt> [--agent A] [--model M] [--mode plan|default|acceptEdits|auto] [--worktree] [--wait]
+  kip send <thread> <message> [--wait]  Message a thread (waits for its turn if it is working)
+  kip status <thread>                   What it is doing; the exit code says it too
+  kip wait <thread> [--timeout S]       Wait until it finishes or needs you
+  kip read <thread> [--last N]          Its messages, replies and tools
+  kip stop <thread>                     Stop its turn
+  kip automations                       The automations
+  kip run <automation>                  Run an automation now
 
   --json prints JSON. A thread is its id (the first 8 characters are enough).
   Exit codes: 0 done, 1 failed, 2 waiting on you, 3 timed out, 4 bad usage, 5 not running.
@@ -98,8 +98,8 @@ async function main() {
   const [cmd, ...rest] = pos;
   const json = !!opt.json;
   const need = (n, what) => {
-    // A blank name (krypt run " ") is no name: it must not match the first thread or automation.
-    if (rest.length < n || !rest[0].trim()) throw Object.assign(new Error(`Usage: krypt ${cmd} ${what}`), { code: EXIT.usage });
+    // A blank name (kip run " ") is no name: it must not match the first thread or automation.
+    if (rest.length < n || !rest[0].trim()) throw Object.assign(new Error(`Usage: kip ${cmd} ${what}`), { code: EXIT.usage });
   };
   switch (cmd) {
     case 'projects': {
@@ -181,14 +181,14 @@ async function main() {
       console.log(HELP);
       return cmd ? EXIT.done : EXIT.usage;
     default:
-      throw Object.assign(new Error(`Unknown command: ${cmd}. Try krypt help.`), { code: EXIT.usage });
+      throw Object.assign(new Error(`Unknown command: ${cmd}. Try kip help.`), { code: EXIT.usage });
   }
 }
 
 main().then(
   (code) => process.exit(code),
   (e) => {
-    console.error(`krypt: ${e.message}`);
+    console.error(`kip: ${e.message}`);
     process.exit(e.code ?? EXIT.failed);
   },
 );

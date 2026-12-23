@@ -2003,7 +2003,7 @@ export async function listSkills(fresh = false): Promise<{ name: string; descrip
   }
 }
 
-/** Whether nobody is typing into this thread (main.ts knows: an automation run, or one Kip, a teammate or the krypt command started). */
+/** Whether nobody is typing into this thread (main.ts knows: an automation run, or one Kip, a teammate or the kip command started). */
 let nobodyThere: (tid: string) => boolean = () => false;
 export function useUnattended(fn: (tid: string) => boolean): void {
   nobodyThere = fn;
@@ -3098,7 +3098,7 @@ function restart(tid: string, own = true): void {
 }
 
 /**
- * A thread just became one nobody is watching (PR Watch woke it, Kip or the krypt command took it over). With the sandbox
+ * A thread just became one nobody is watching (PR Watch woke it, Kip or the kip command took it over). With the sandbox
  * on for unwatched work only, a session opened while the person was there has none: it reopens before the next turn.
  */
 export function sandboxNow(tid: string): void {

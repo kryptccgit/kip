@@ -48,7 +48,7 @@ export const NAV: Array<{ group: string; items: HubItem[] }> = [
   {
     group: 'App',
     items: [
-      { id: 'general', label: 'General', icon: SlidersHorizontal, note: 'Defaults for new threads, voice, notifications, updates and the krypt command.' },
+      { id: 'general', label: 'General', icon: SlidersHorizontal, note: 'Defaults for new threads, voice, notifications, updates and the kip command.' },
       { id: 'overlays', label: 'Overlays', icon: Layers, note: "What the app draws over the rest of your screen: Kip's island, floating Kip, the thread dock and the command center." },
       { id: 'env', label: 'Env variables', icon: Variable, note: 'Variables every thread, agent and terminal starts with, in every project.' },
       { id: 'appearance', label: 'Appearance', icon: Palette, note: 'Theme, backdrop and glass, text size and fonts, code colours, width and motion.' },

@@ -615,7 +615,7 @@ export interface ThreadMeta {
   strictMcp?: boolean;
   /** Its agent opened without the project's own settings, which would start things nobody allowed (electron/projecttrust.ts). */
   projectOff?: true;
-  /** Started or woken with nobody there (Kip, a teammate, the krypt command, a linked computer, PR Watch): the unattended limits apply, after a restart too. Cleared by the person's own message. */
+  /** Started or woken with nobody there (Kip, a teammate, the kip command, a linked computer, PR Watch): the unattended limits apply, after a restart too. Cleared by the person's own message. */
   unattended?: true;
   /** Agent threads (ACP): the session began and the first message, which carries the agent's instructions and the remembered facts, has not gone yet. */
   preambleDue?: true;
@@ -1590,7 +1590,7 @@ export interface Settings {
   planPrice: number;
   /** Auto model: each message goes to the cheapest model that can do it (electron/route.ts). */
   routing: RoutingSettings;
-  /** The krypt command line tool may start and read threads. */
+  /** The kip command line tool may start and read threads. */
   cli: boolean;
   /** Keyboard shortcuts the person changed: action id -> combination ("Ctrl+Shift+K"). The rest are the defaults in src/lib/keys.ts. */
   keys: Record<string, string>;
@@ -1612,7 +1612,7 @@ export interface ApprovalRule {
 }
 
 export interface SandboxPrefs {
-  /** off; unattended: threads nobody typed into (automations, Kip's, teammates, the krypt command); all: every Claude Code thread. */
+  /** off; unattended: threads nobody typed into (automations, Kip's, teammates, the kip command); all: every Claude Code thread. */
   mode: 'off' | 'unattended' | 'all';
   /** Domains sandboxed commands may reach (wildcards like *.npmjs.org). */
   domains: string[];
@@ -2705,11 +2705,11 @@ export interface PlanReport {
   apiKey: boolean;
 }
 
-/** The krypt command line tool. */
+/** The kip command line tool. */
 export interface CliState {
   on: boolean;
   listening: boolean;
-  /** The folder with the krypt command. */
+  /** The folder with the kip command. */
   folder: string;
   /** That folder is on the PATH. */
   onPath: boolean;

@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-// What the krypt command's launchers say (electron/cli.ts writes them into `dir`, next to krypt.mjs). `exe` is this
+// What the kip command's launchers say (electron/cli.ts writes them into `dir`, next to kip.mjs). `exe` is this
 // app's own program, used when node is not installed.
 
 export function windowsLauncher(dir: string, exe: string): string {
@@ -10,14 +10,14 @@ export function windowsLauncher(dir: string, exe: string): string {
   const ref = `${path.win32.isAbsolute(rel) ? '' : '%~dp0'}${rel.replace(/%/g, '%%')}`;
   return [
     '@echo off',
-    // Keeps ELECTRON_RUN_AS_NODE (below) out of the console that ran krypt.
+    // Keeps ELECTRON_RUN_AS_NODE (below) out of the console that ran kip.
     'setlocal',
     'where node >nul 2>nul',
     'if %errorlevel%==0 (',
-    '  node "%~dp0krypt.mjs" %*',
+    '  node "%~dp0kip.mjs" %*',
     ') else (',
     '  set ELECTRON_RUN_AS_NODE=1',
-    `  "${ref}" "%~dp0krypt.mjs" %*`,
+    `  "${ref}" "%~dp0kip.mjs" %*`,
     ')',
     'exit /b %errorlevel%',
     '',
@@ -27,7 +27,7 @@ export function windowsLauncher(dir: string, exe: string): string {
 const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
 export function shLauncher(dir: string, exe: string): string {
-  const script = q(`${dir}/krypt.mjs`);
+  const script = q(`${dir}/kip.mjs`);
   const bin = q(exe);
   return [
     '#!/bin/sh',

@@ -344,7 +344,7 @@ function setRun(aid: string, rid: string, patch: Partial<AutomationRun>): void {
 }
 
 /** Start a run now. Returns the run, or why it didn't start. */
-/** unattended: a Run now that the person did not press (Kip, the krypt command): held like a scheduled run when its model is out or the spending ceiling is reached. */
+/** unattended: a Run now that the person did not press (Kip, the kip command): held like a scheduled run when its model is out or the spending ceiling is reached. */
 export async function run(aid: string, trigger: AutomationRun['trigger'], event?: string, unattended = false): Promise<{ run?: AutomationRun; error?: string }> {
   // Checked and marked before anything waits: two triggers at once start one run.
   if (inFlight.has(aid)) {

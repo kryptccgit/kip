@@ -745,7 +745,7 @@ function phoneLock(t: ThreadMeta): string | null {
 
 const usd = (n: number): string => `$${n.toFixed(2)}`;
 /**
- * The person's spending ceiling. Past it nothing starts by itself (automations, Kip, teammates, the krypt command, a goal's next try, PR Watch,
+ * The person's spending ceiling. Past it nothing starts by itself (automations, Kip, teammates, the kip command, a goal's next try, PR Watch,
  * a wait for a limit to reset) until the day or the month turns. Their own messages always go. The words hold no running figure, so a notice said once stays said once.
  */
 function overCap(): { why: string; until: number } | null {
@@ -4187,7 +4187,7 @@ app.whenReady().then(async () => {
     changed: pushPhone,
     log,
   });
-  // Linked computers ask for what the krypt command may ask for, and get no more.
+  // Linked computers ask for what the kip command may ask for, and get no more.
   link.init({
     newThread: async (project, o, peer) => {
       const p = kip.findProject(project);
@@ -4257,7 +4257,7 @@ app.whenReady().then(async () => {
   secretask.init({
     refuse: (tid) =>
       unwatched.has(tid) || automations.inRun(tid) || scan.owns(tid)
-        ? 'This thread runs without the person at it (Kip, an automation, a scan or the krypt command started it), so nobody can type a secret. Say in your answer which variable you need and stop there.'
+        ? 'This thread runs without the person at it (Kip, an automation, a scan or the kip command started it), so nobody can type a secret. Say in your answer which variable you need and stop there.'
         : null,
   });
   secretask.warm();
@@ -4289,7 +4289,7 @@ app.whenReady().then(async () => {
       const t = store.thread(tid);
       if (!t || t.projectId === KIP) return 'That thread cannot use the desktop.';
       if (t.side || t.crew || t.reviewOf) return 'Only a thread you run yourself can have the desktop: not a side chat, a teammate or a reviewer.';
-      if (unwatched.has(tid) || automations.inRun(tid)) return 'This thread was started without you (by Kip, an automation or the krypt command). Send it a message yourself first.';
+      if (unwatched.has(tid) || automations.inRun(tid)) return 'This thread was started without you (by Kip, an automation or the kip command). Send it a message yourself first.';
       return null;
     },
     ownPids: () => [process.pid, ...app.getAppMetrics().map((m) => m.pid)],

@@ -100,7 +100,7 @@ export function RulesTab() {
 
       <Heading note="Work that starts or carries on without you at the keyboard.">Unwatched work</Heading>
       <div className="divide-y divide-white/[0.06]">
-        <Row label="Limit threads nobody typed into" hint="The limits above also apply to threads Kip, a teammate or the krypt command started, and to turns PR Watch woke. Writing in the thread yourself lifts them.">
+        <Row label="Limit threads nobody typed into" hint="The limits above also apply to threads Kip, a teammate or the kip command started, and to turns PR Watch woke. Writing in the thread yourself lifts them.">
           <Toggle on={settings.unattendedLimits !== false} onChange={(v) => void save({ unattendedLimits: v })} />
         </Row>
         <Row label="Hold unattended work when a model is out" hint="After a no-credit or limit-reached answer with no backup to move to, automations, Kip and teammates start nothing on that model until it resets (30 minutes when it doesn't say). Your own messages always go.">
@@ -130,7 +130,7 @@ function Sandbox() {
         Sandbox for commands
       </Heading>
       <div className="divide-y divide-white/[0.06]">
-        <Row label="Use it for" hint="Unwatched work: automation runs, and threads Kip, a teammate or the krypt command started. Once a thread is sandboxed it stays that way.">
+        <Row label="Use it for" hint="Unwatched work: automation runs, and threads Kip, a teammate or the kip command started. Once a thread is sandboxed it stays that way.">
           <GlassSegmented<SandboxPrefs['mode']>
             size="xs"
             value={p.mode}

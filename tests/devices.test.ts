@@ -1,4 +1,4 @@
-// The krypt command's launchers, telling a Wayland session, and the Chrome extension's connection and dropdowns.
+// The kip command's launchers, telling a Wayland session, and the Chrome extension's connection and dropdowns.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,10 +14,10 @@ const tmp = process.env.KRYPT_TEST_TMP!;
 test('krypt runs through a link', { skip: process.platform === 'win32' }, () => {
   const dir = path.join(tmp, "it's a folder", 'bin');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'krypt.mjs'), 'console.log(process.argv.slice(2).join("|"));');
-  fs.writeFileSync(path.join(dir, 'krypt'), shLauncher(dir, process.execPath), { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'kip.mjs'), 'console.log(process.argv.slice(2).join("|"));');
+  fs.writeFileSync(path.join(dir, 'kip'), shLauncher(dir, process.execPath), { mode: 0o755 });
   const link = path.join(tmp, 'krypt-link');
-  fs.symlinkSync(path.join(dir, 'krypt'), link);
+  fs.symlinkSync(path.join(dir, 'kip'), link);
   assert.equal(spawnSync(link, ['a b', 'c'], { encoding: 'utf8' }).stdout.trim(), 'a b|c');
   // Without node on the PATH: this app's own program.
   assert.equal(spawnSync('/bin/sh', [link, 'd'], { encoding: 'utf8', env: { PATH: '/nowhere' } }).stdout.trim(), 'd');
@@ -25,7 +25,7 @@ test('krypt runs through a link', { skip: process.platform === 'win32' }, () => 
 
 test('krypt on Windows needs no name with an accent', () => {
   const s = windowsLauncher('C:\\Users\\José\\AppData\\Roaming\\Kip\\bin', 'C:\\Users\\José\\AppData\\Local\\Programs\\Kip\\Kip.exe');
-  assert.ok(s.includes('"%~dp0..\\..\\..\\Local\\Programs\\Kip\\Kip.exe" "%~dp0krypt.mjs" %*'));
+  assert.ok(s.includes('"%~dp0..\\..\\..\\Local\\Programs\\Kip\\Kip.exe" "%~dp0kip.mjs" %*'));
   assert.ok(!s.includes('José'));
   assert.ok(windowsLauncher('C:\\a\\bin', 'D:\\Kip\\Kip.exe').includes('"D:\\Kip\\Kip.exe"'));
 });
@@ -36,10 +36,10 @@ test('krypt on Windows starts in a folder with an accent, without node', { skip:
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(path.dirname(exe), { recursive: true });
   fs.copyFileSync(process.execPath, exe);
-  fs.writeFileSync(path.join(dir, 'krypt.mjs'), 'console.log("ran " + process.argv[2]);');
-  fs.writeFileSync(path.join(dir, 'krypt.cmd'), windowsLauncher(dir, exe));
+  fs.writeFileSync(path.join(dir, 'kip.mjs'), 'console.log("ran " + process.argv[2]);');
+  fs.writeFileSync(path.join(dir, 'kip.cmd'), windowsLauncher(dir, exe));
   const sys = path.join(process.env.SystemRoot!, 'System32');
-  const r = spawnSync(path.join(sys, 'cmd.exe'), ['/d', '/c', 'krypt.cmd', 'ok'], { encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, Path: `${dir};${sys}` } });
+  const r = spawnSync(path.join(sys, 'cmd.exe'), ['/d', '/c', 'kip.cmd', 'ok'], { encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, Path: `${dir};${sys}` } });
   assert.equal(r.stdout.trim(), 'ran ok', r.stderr);
 });
 
