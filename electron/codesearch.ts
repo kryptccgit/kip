@@ -1,7 +1,7 @@
 // Codebase search: an agent finds code by what it does ("where is the login token checked"), not only by the words in it.
 // Each thread folder gets a local index: its text files cut into overlapping pieces of about sixty lines, each turned
 // into a vector by an embedding model the person runs on this computer (Ollama's /api/embed, or an OpenAI-style
-// /v1/embeddings such as LM Studio's), on 127.0.0.1 only, so no code leaves the computer. The app downloads no model.
+// /v1/embeddings such as LM Studio's), on 127.0.0.1 only, so no code leaves the computer. The model is pulled by the person's own Ollama, only on their press (`pull`).
 //
 // - What is indexed: `git ls-files` (tracked and untracked, ignored left out) in a repository, otherwise a walk that
 //   skips dependency and build folders; text files up to 300 KB with a known extension; never env, key or credential
@@ -530,6 +530,34 @@ export function drop(key: string): void {
   if (live?.job) return;
   loaded.delete(key);
   fs.rmSync(dirOf(key), { recursive: true, force: true });
+}
+
+/** Have the person's Ollama pull the embedding model, on their press in Plugins. */
+export async function pull(onPercent: (n: number) => void): Promise<void> {
+  let r: Response;
+  try {
+    r = await fetch(`${base()}/api/pull`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: model(), stream: true }) });
+  } catch {
+    throw new Error('Ollama is not running. Open it, then press again.');
+  }
+  if (!r.ok || !r.body) throw new Error(`Ollama answered ${r.status}`);
+  let rest = '';
+  let ok = false;
+  let shown = -1;
+  const text = new TextDecoder();
+  for await (const b of r.body as unknown as AsyncIterable<Uint8Array>) {
+    const lines = (rest + text.decode(b, { stream: true })).split('\n');
+    rest = lines.pop() ?? '';
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const j = JSON.parse(l) as { status?: string; error?: string; total?: number; completed?: number };
+      if (j.error) throw new Error(j.error);
+      if (j.status === 'success') ok = true;
+      const pct = j.total ? Math.floor(((j.completed ?? 0) / j.total) * 100) : -1;
+      if (pct > shown) onPercent((shown = pct));
+    }
+  }
+  if (!ok) throw new Error('Ollama stopped before the model was there. Press again: it carries on where it was.');
 }
 
 /** Whether the embedding server answers and has the model. Looks only. */

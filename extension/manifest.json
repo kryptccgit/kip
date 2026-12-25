@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kip Agent for Chrome",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Lets your Kip Agent threads and Kip use this browser for you: open, read, click and type in tabs. Only talks to the Kip Agent app on this computer.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvbYeezIj6G+J0nnBryX5+n4KkBjFtktn1GQr7nHwXpMla+D3a5cTBBhJrk5LimBc84hwO7EE4F8dnSM0NYSni9L+8W7QbOLsTaPs398XI6LNocqXezOV9EzOTbgOr03o3CmnZxD0yi8vIaHOyd5wQ07VtIvi997jEn7Lo/5MNpGby3pjIbXlb4/HdpDEMZJhurpss6Wxxyinwgu2SpZnR7n/9QQ1cS1rPQwAVGetPy23msPh5P+3/oB06eGP9d0iZKjtmlzxrhYVyJ5MPeN9wFoHnDLV5+xsl0IR6qCmakdvNhbnjPOHNoX/i0GFqKGIxW46QejLG/OBEIVdavcDMQIDAQAB",
   "icons": {

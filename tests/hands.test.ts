@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hard, hardIn, only, quick, read, refuse, steps, stepsIn, tell, terminal, type RawNode } from '../shared/hands';
+import { hard, hardIn, only, quick, read, refuse, steps, stepsIn, tell, terminal, wantsComputer, type RawNode } from '../shared/hands';
 
 const b = { x: 10, y: 10, width: 50, height: 20 };
 const none = { x: 0, y: 0, width: 0, height: 0 };
@@ -86,4 +86,13 @@ test('what the person showed becomes steps, without what they typed', () => {
     steps([{ app: 'Notepad', role: 'MenuItem', name: 'File' }, { app: 'Notepad', role: 'Edit', name: 'Name', typed: true }, { app: 'Notepad', role: 'Edit', name: 'Pin', typed: true, secure: true }, { app: 'Mail', role: 'Button', name: 'New' }, { app: 'Mail', role: 'Button', name: 'New' }, { app: 'Mail', role: 'Pane', name: '' }]),
     '1. In Notepad: open the menu entry "File"\n2. Fill in "Name"\n3. Ask the person to fill in "Pin" (a password box)\n4. In Mail: press "New"\n5. Press "New"',
   );
+});
+
+test('a wish only Desktop control can do is seen, and coding talk is not', () => {
+  assert.deepEqual(wantsComputer('open spotify'), { app: 'spotify' });
+  assert.deepEqual(wantsComputer('Hey Kip, can you open up Spotify and play some lofi?'), { app: 'Spotify' });
+  assert.deepEqual(wantsComputer('please launch the calculator app'), { app: 'the calculator' });
+  assert.equal(wantsComputer('try computer use, open spotify'), true);
+  assert.equal(wantsComputer('fix the login bug, then open a pull request'), null);
+  assert.equal(wantsComputer('why does the page open slowly'), null);
 });

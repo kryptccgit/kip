@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Background, BackgroundVariant, Controls, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
 import { Bot, Flag, GitBranch, Github, Globe, Hand, Hourglass, KeyRound, Merge, Send, Split, Terminal, Trash2, TriangleAlert, Zap, type LucideIcon } from 'lucide-react';
 import { MODES, type Automation, type PermissionMode } from '@shared/types';
 import { MAKES_OUTPUT, METHODS, NODE_NAMES, PORTS, PORT_NAMES, SECRET_NAME, flowProblems, portsOf, regexOk, WAIT_MAX, type Flow, type FlowKind, type FlowNode, type FlowPort, type HttpMethod } from '@shared/flow';
@@ -32,7 +31,7 @@ const KINDS: Array<{ kind: FlowKind; label: string; line: string; icon: LucideIc
   { kind: 'github', label: 'GitHub', line: 'Comment or open an issue', icon: Github, tile: 'bg-teal-500/20 text-teal-300', group: 'Outside' },
 ];
 const KIND = Object.fromEntries(KINDS.map((k) => [k.kind, k])) as Record<FlowKind, (typeof KINDS)[number]>;
-const PORT_COLOUR: Record<FlowPort, string> = { next: 'rgba(255,255,255,0.45)', pass: '#34d399', yes: '#34d399', fail: '#fb7185', no: '#fb7185', p1: '#e879f9', p2: '#e879f9', p3: '#e879f9', p4: '#e879f9' };
+const PORT_COLOUR: Record<FlowPort, string> = { next: 'rgb(var(--k-ink) / 0.45)', pass: '#34d399', yes: '#34d399', fail: '#fb7185', no: '#fb7185', p1: '#e879f9', p2: '#e879f9', p3: '#e879f9', p4: '#e879f9' };
 
 const newId = (): string => crypto.randomUUID().slice(0, 8);
 function fresh(kind: FlowKind, x: number, y: number): FlowNode {
@@ -313,7 +312,7 @@ function Inner({ a, set, startPanel, startLine, actions }: { a: Automation; set:
           proOptions={{ hideAttribution: true }}
           className="krypt-flow"
         >
-          <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="rgba(255,255,255,0.09)" />
+          <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="rgb(var(--k-ink) / 0.09)" />
           {/* The steps to add sit over the canvas, not beside it: the builder is a page next to the sidebar now, and
               the canvas needs the width. Narrower windows: shorter lines, then icons only. nowheel: scrolling the
               list must not zoom the canvas. */}

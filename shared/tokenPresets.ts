@@ -46,8 +46,8 @@ export const TOKEN_PRESETS: TokenPreset[] = [
   {
     id: 'saver',
     label: 'Saver',
-    note: 'The least each request can carry: no skills, no Chrome tools, compaction at 200k, subagents on the small model, files outlined from 600 lines, the shortest page reads, helpers for web pages and test runs, a cache length that follows your pauses, PR Watch holds after two wake-ups.',
-    cost: 'Skills and browser control are off for every thread, and long conversations lose detail earliest. The test-run helper and cache fit are Labs: not yet proven at real work.',
+    note: 'The least each request can carry: no skills, no Chrome tools, no Desktop control, compaction at 200k, subagents on the small model, files outlined from 600 lines, the shortest page reads, helpers for web pages and test runs, a cache length that follows your pauses, PR Watch holds after two wake-ups.',
+    cost: 'Skills, browser control and Desktop control are off for every thread (Desktop control can be turned back on), and long conversations lose detail earliest. The test-run helper and cache fit are Labs: not yet proven at real work.',
     settings: { leanTools: true, bashOnly: true, threadSkills: [], compactAt: 200_000, prWatchWakes: 2, ownMcp: { kip: false, automations: false }, browser: false, readOutline: 600, pageRead: 'tight', webHelper: true, checksHelper: true, lookTool: false, freshOffer: true, cacheFit: true },
     subagentTier: 'small',
   },
@@ -59,8 +59,16 @@ export const TOKEN_PRESETS: TokenPreset[] = [
  */
 export const PRESET_TOKENS: Record<TokenPresetId, number> = { full: 28_000, balanced: 21_000, lean: 21_000, saver: 13_000 };
 
+/**
+ * What Desktop control adds on top of that, on every preset but Saver: 16 tools and their instructions, 10,065 characters
+ * more in the same first request with it on (2026-12-23, against the mock), at the 3.2 characters a token used above.
+ */
+export const DESKTOP_TOKENS = 3_000;
+/** The start of each request on a preset. `desk`: the person has Desktop control on (shared/desk.ts deskChosen). */
+export const presetStart = (id: TokenPresetId, desk: boolean): number => PRESET_TOKENS[id] + (desk && id !== 'saver' ? DESKTOP_TOKENS : 0);
+
 /** How much smaller that part of each request is than with everything on, in whole percent. Not what a task costs: see PRESET_REAL. */
-export const presetSaving = (id: TokenPresetId): number => Math.round((1 - PRESET_TOKENS[id] / PRESET_TOKENS.full) * 100);
+export const presetSaving = (id: TokenPresetId, desk = false): number => Math.round((1 - presetStart(id, desk) / presetStart('full', desk)) * 100);
 
 /**
  * What a whole task cost against plain Claude Code (same Claude Code build, same model, no MCP servers), in whole
@@ -120,5 +128,5 @@ export function tokenPresetOf(s: Settings): TokenPresetId | null {
 /** The settings patch that applies a preset. Everything else in routing is kept. */
 export function tokenPresetPatch(id: TokenPresetId, s: Settings): Partial<Settings> {
   const p = TOKEN_PRESETS.find((x) => x.id === id)!;
-  return { ...p.settings, routing: { ...s.routing, subagentTier: p.subagentTier } };
+  return { ...p.settings, ...(id === 'saver' && s.desktopSaver ? { desktopSaver: false } : {}), routing: { ...s.routing, subagentTier: p.subagentTier } };
 }

@@ -36,9 +36,12 @@ const labelOf = (id: string, l: LimitInfo): string => {
  */
 export function Ring({ id, rows, reading, onRead }: { id: string; rows: LimitInfo[]; reading: boolean; onRead?: () => void }) {
   const at = useRef<HTMLButtonElement>(null);
-  const [box, setBox] = useState<{ left: number; bottom: number } | null>(null);
-  const own = rows.filter((l) => !l.used);
-  const used = rows.find((l) => l.used)?.used;
+  const [box, setBox] = useState<{ left: number; bottom?: number; top?: number } | null>(null);
+  const asks = rows.find((l) => /:refused$/.test(l.type ?? ''));
+  const own = rows.filter((l) => !l.used && l !== asks);
+  const counted = rows.find((l) => l.used)?.used;
+  // Beside a limit of its own, nothing counted is nothing to say.
+  const used = counted && (counted.month > 0 || !own.length || id === 'free') ? counted : undefined;
   const top = main(own);
   const pct = top ? pctOf(top) : null;
   const reached = own.some((l) => l.status === 'rejected');
@@ -50,12 +53,13 @@ export function Ring({ id, rows, reading, onRead }: { id: string; rows: LimitInf
   const fill = reached ? 100 : Math.min(pct ?? 0, 100);
   const name = nameOf(id, rows);
   const lines = longestFirst(own).map((l) => ({ key: l.type ?? '', label: labelOf(id, l), pct: pctOf(l), said: l.value ?? (l.status === 'rejected' ? 'Used up' : pctOf(l) != null ? `${pctOf(l)}%` : 'Nearly used up'), out: l.status === 'rejected', warn: l.status === 'allowed_warning' || (pctOf(l) ?? 0) >= 80, resets: whenOf(l.resetsAt) }));
-  const said = [name, ...lines.map((l) => `${l.label}: ${l.said}`), ...(used ? [`Through Kip in 30 days: ${short(used.month)} tokens`] : [])].join('. ');
+  const said = [name, ...lines.map((l) => `${l.label}: ${l.said}`), ...(used ? [`${used.today != null ? 'In' : 'Through Kip in'} 30 days: ${short(used.month)} tokens`] : [])].join('. ');
   const open = (): void => {
     const r = at.current?.getBoundingClientRect();
-    if (r) setBox({ left: Math.min(r.left, window.innerWidth - 276), bottom: window.innerHeight - r.top + 8 });
+    // Over the ring, as in the sidebar's foot; under it when the ring sits near the top (a widget on the home screen) and there is more room there.
+    if (r) setBox({ left: Math.max(12, Math.min(r.left, window.innerWidth - 276)), ...(r.top < 340 && window.innerHeight - r.bottom > r.top ? { top: r.bottom + 8 } : { bottom: window.innerHeight - r.top + 8 }) });
   };
-  const under = reached ? 'max' : pct != null ? `${pct}%` : (top?.value ?? (used ? short(used.month) : 'near'));
+  const under = id === 'free' && used ? short(used.month) : reached ? 'max' : pct != null ? `${pct}%` : (top?.value ?? (used ? short(used.month) : 'near'));
   return (
     <>
       <button
@@ -82,7 +86,7 @@ export function Ring({ id, rows, reading, onRead }: { id: string; rows: LimitInf
       </button>
       {box &&
         createPortal(
-          <div role="tooltip" data-limit-card={id} style={{ left: box.left, bottom: box.bottom }} className="pointer-events-none fixed z-[90] w-[264px] rounded-xl border border-white/10 bg-[#121018] p-3.5 text-left shadow-2xl">
+          <div role="tooltip" data-limit-card={id} style={box} className="pointer-events-none fixed z-[90] w-[264px] rounded-xl border border-white/10 bg-[#121018] p-3.5 text-left shadow-2xl">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <ServiceLogo id={id} name={name} size={14} /> {name}
             </div>
@@ -102,8 +106,8 @@ export function Ring({ id, rows, reading, onRead }: { id: string; rows: LimitInf
             ))}
             {used && (
               <div className={cls('mt-3 text-xs', lines.length > 0 && 'border-t border-white/[0.08] pt-2.5')}>
-                <div className="mb-1 text-white/45">Tokens through Kip</div>
-                {([['Last 30 days', used.month], ['Last 7 days', used.week], ['Last 5 hours', used.hours]] as const).map(([k, n]) => (
+                <div className="mb-1 text-white/45">{used.today != null ? `Tokens, by ${name}'s own count` : 'Tokens through Kip'}</div>
+                {([['Last 30 days', used.month], ['Last 7 days', used.week], used.today != null ? (['Today', used.today] as const) : (['Last 5 hours', used.hours] as const)] as const).map(([k, n]) => (
                   <div key={k} className="flex justify-between py-0.5">
                     <span className="text-white/70">{k}</span>
                     <span className="font-mono text-white/90">{short(n)}</span>
@@ -111,7 +115,7 @@ export function Ring({ id, rows, reading, onRead }: { id: string; rows: LimitInf
                 ))}
               </div>
             )}
-            <div className="mt-2.5 text-[11px] leading-snug text-white/35">{own.length ? `Read ${agoOf(oldest)}. Press to read it now.` : `Kip can't read a limit for ${name}, so this is what Kip counted.`}</div>
+            <div className="mt-2.5 text-[11px] leading-snug text-white/35">{asks ? asks.why : used?.today != null && !own.length ? `${name} has no plan limit to show here. Press to count again.` : id === 'free' ? 'Free services do not say how much is left. One that rests comes back by itself, and Kip uses the next one until then.' : own.length ? `Read ${agoOf(oldest)}. Press to read it now.` : `Kip can't read a limit for ${name}, so this is what Kip counted.`}</div>
           </div>,
           document.body,
         )}

@@ -9,8 +9,9 @@
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MODES, type PermissionMode, type Reping, type RepingSeat, type RepingStart, type RepingTag, type RepingUse, type RepingView, type ThreadMeta } from '../shared/types';
+import { MODES, type PermissionMode, type Reping, type RepingSeat, type RepingStart, type RepingTag, type RepingUse, type RepingView, type ThreadMeta, type TurnEnd } from '../shared/types';
 import { BRIEF_HEAD, DRIVER_FORMAT, REPING_LIMITS, parseDriver } from '../shared/reping';
+import { whenAt } from '../shared/turnend';
 import { fence, runCheck } from './automations';
 import * as bus from './bus';
 import * as findings from './findings';
@@ -217,11 +218,10 @@ export function onThreadRemoved(tid: string): void {
   }
 }
 
-/** The empty-reply retry's message (guard.afterTurn): the turn that answers it still answers the brief before it. */
-
 /**
  * Whether the turn that just ended answered the run's own brief for this round (and not a message the person typed,
- * nor an earlier round's brief whose turn ended late). Walks past one empty turn that the app asked again for.
+ * nor an earlier round's brief whose turn ended late). Walks past one empty turn that the app asked again for, and
+ * past a failed one that the app carried on by itself (its limit reset, or the person picked another AI for it).
  */
 function briefTurn(tid: string, round: number): boolean {
   const items = store.items(tid);
@@ -231,16 +231,18 @@ function briefTurn(tid: string, round: number): boolean {
   // The head driverTurn writes.
   const head = `${BRIEF_HEAD} (round ${round} of`;
   let retry = false;
+  let carried = false;
   for (let i = (open ? items.length : last) - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind === 'result') {
-      if (!retry) break;
-      retry = false;
+      if (!retry && !(carried && !it.ok)) break;
+      retry = carried = false;
       continue;
     }
     if (it.kind !== 'user') continue;
     if (it.text.startsWith(head)) return true;
     if (it.text.startsWith(EMPTY_RETRY)) retry = true;
+    else if (it.machine && !it.text.startsWith(BRIEF_HEAD)) carried = true;
   }
   return false;
 }
@@ -407,9 +409,21 @@ export async function resume(id: string): Promise<string | null> {
   return null;
 }
 
-async function driverTurn(r: Reping, ok: boolean): Promise<void> {
+/**
+ * Why a seat's turn did not end well, for the pause note. Out of quota pauses the run too: only the window carries a
+ * run on. The seat's own thread finishes its turn at the reset, and a worker's report is kept for Continue.
+ */
+function stopNote(r: Reping, tid: string, end: TurnEnd, why?: string): string {
+  const n = numberOf(r, tid);
+  const who = n ? `Worker ${n}` : 'The driver';
+  const w = end === 'waiting' ? store.thread(tid)?.wait : undefined;
+  if (w) return `${who} (${n ? r.workers[n - 1].label : r.driver.label}) is out (${w.why}) until about ${whenAt(w.until)}. ${n ? 'Its thread carries on by itself then: press Continue once it has reported.' : 'Press Continue then.'}`;
+  return why ? `${who} did not finish: ${why}` : `${who}'s turn ended with an error.`;
+}
+
+async function driverTurn(r: Reping, end: TurnEnd, why?: string): Promise<void> {
   if (r.status !== 'briefing' && r.status !== 'judging' && r.status !== 'asked') return;
-  if (!ok) return stop(r, "The driver's turn ended with an error.");
+  if (end !== 'done') return stop(r, stopNote(r, r.driver.tid, end, why));
   const reply = deps.lastReply(r.driver.tid) ?? '';
   if (!reply.trim() && deps.willRetry(r.driver.tid)) return;
   const says = parseDriver(reply, r.workers.length);
@@ -473,10 +487,10 @@ async function driverTurn(r: Reping, ok: boolean): Promise<void> {
   }
 }
 
-async function workerTurn(r: Reping, tid: string, ok: boolean): Promise<void> {
+async function workerTurn(r: Reping, tid: string, end: TurnEnd, why?: string): Promise<void> {
   // A report that comes in while the run is paused is kept for Continue.
   if ((r.status !== 'working' && r.status !== 'paused') || !(r.waiting ?? []).includes(tid)) return;
-  if (!ok) return r.status === 'working' ? stop(r, `Worker ${numberOf(r, tid)}'s turn ended with an error.`) : undefined;
+  if (end !== 'done') return r.status === 'working' ? stop(r, stopNote(r, tid, end, why)) : undefined;
   // The person's own message to a worker, or an earlier round's brief: this round's turn is still to come, or still running.
   if (!briefTurn(tid, r.round)) return;
   const reply = deps.lastReply(tid) ?? '';
@@ -486,12 +500,12 @@ async function workerTurn(r: Reping, tid: string, ok: boolean): Promise<void> {
   if (!waiting.length && r.status === 'working') await judge(r, `Round ${r.round} of ${r.rounds}: the workers have reported.`);
 }
 
-/** A turn ended (main's onAttention). */
-export function onTurn(tid: string, ok: boolean): Promise<void> {
+/** A turn ended (main's onAttention), or its wait for a limit was called off. */
+export function onTurn(tid: string, end: TurnEnd, why?: string): Promise<void> {
   const tag = store.thread(tid)?.reping;
   const r = tag ? find(tag.id) : undefined;
   if (!tag || !r) return Promise.resolve();
-  return (tag.role === 'driver' ? driverTurn(r, ok) : workerTurn(r, tid, ok)).catch((e: Error) => deps.log('warn', `reping ${r.id}: ${e.message}`));
+  return (tag.role === 'driver' ? driverTurn(r, end, why) : workerTurn(r, tid, end, why)).catch((e: Error) => deps.log('warn', `reping ${r.id}: ${e.message}`));
 }
 
 /** A thread whose run is still going: its turn ends without a notification of its own. */

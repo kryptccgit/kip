@@ -51,6 +51,10 @@ function places(project?: string): Place[] {
     user('OpenCode', path.join(h, '.config', 'opencode', 'opencode.jsonc')),
     ...own('OpenCode', 'opencode.json'),
     ...own('OpenCode', 'opencode.jsonc'),
+    user('Kilo', path.join(h, '.config', 'kilo', 'kilo.json')),
+    user('Kilo', path.join(h, '.config', 'kilo', 'kilo.jsonc')),
+    ...own('Kilo', 'kilo.json'),
+    ...own('Kilo', 'kilo.jsonc'),
     user('Grok Build', path.join(h, '.grok', 'config.toml')),
     user('VS Code', path.join(d, 'Code', 'User', 'mcp.json')),
     ...own('VS Code', '.vscode/mcp.json'),
@@ -86,6 +90,9 @@ function all(project?: string): Array<{ id: string; p: Place; s: Found; missing:
     }),
   );
 }
+
+/** The names one app loads by itself, those it has switched off left out. */
+export const names = (app: string, project?: string): string[] => places(project).flatMap((p) => (p.app === app ? read(p).flatMap((s) => (s.off ? [] : [s.name])) : []));
 
 export function list(project?: string): ExternalConnector[] {
   const mine = new Set(store.connectors().map((c) => c.name.toLowerCase()));

@@ -2,10 +2,12 @@ import { create } from 'zustand';
 import * as rate from '../lib/rate';
 import { applyLook } from '../lib/look';
 import { dropDrafts, keepDraft } from '../lib/drafts';
+import { dropAlong } from '../lib/hold';
 import { withoutEmptyScratch } from '../lib/newThread';
 import type { FarView } from '@shared/linked';
 import type { PluginDef } from '@shared/plugins';
-import type { Automation, Connector, Item, LimitInfo, MemoryFact, PhoneState, Project, ProviderView, Settings, Task, ThreadEvent, ThreadMeta, ThreadView, BrowserState } from '@shared/types';
+import type { Automation, Connector, Item, LeftOff, LimitInfo, MemoryFact, PhoneState, Project, ProviderView, Settings, Task, ThreadEvent, ThreadMeta, ThreadView, BrowserState } from '@shared/types';
+import type { ProfileOp } from '@shared/profile';
 import { DEFAULT_SETTINGS } from '@shared/types';
 
 export type SettingsTab = 'overview' | 'general' | 'auto' | 'tokens' | 'models' | 'agents' | 'templates' | 'connectors' | 'kip' | 'rules' | 'phone' | 'keys' | 'appearance' | 'env' | 'overlays' | 'plates' | 'repings';
@@ -72,7 +74,9 @@ interface AppState {
   setShowTour(v: boolean): void;
   setShowImport(v: boolean): void;
   showPreview: boolean;
+  showLive: boolean;
   setShowPreview(v: boolean): void;
+  setShowLive(v: boolean): void;
   showServers: boolean;
   setShowServers(v: boolean): void;
   /** The "Thread from an issue" dialog. */
@@ -101,6 +105,11 @@ interface AppState {
   showAutomations: boolean;
   /** Kip Brain, a page in the main pane. */
   showBrain: boolean;
+  /** The home screen is being arranged: widgets can be moved, sized, added and removed (src/home). */
+  editHome: boolean;
+  setEditHome(v: boolean): void;
+  /** A profile operation, done by main. Says why when it could not. */
+  doProfile(op: ProfileOp): Promise<boolean>;
   setShowBrain(v: boolean): void;
   /** The note the Brain page opens on, once. */
   brainAt: string | null;
@@ -147,6 +156,8 @@ interface AppState {
   openFind(): void;
   closeFind(): void;
   showTerminal: boolean;
+  /** The person opened the terminal just now, so it takes the keys. Not when it comes back with the window (boot) or for another project. */
+  termOpened: boolean;
   /** Typed into the thread's terminal when it opens (Freebuff). */
   termCommand: string | null;
   setTermCommand(v: string | null): void;
@@ -155,7 +166,8 @@ interface AppState {
   /** Text to put back in a thread's composer (after a rewind). */
   draft: { tid: string; text: string; n: number; append?: boolean } | null;
 
-  boot(): Promise<void>;
+  /** Returns where the reader was, when this window goes on where an earlier one was. */
+  boot(): Promise<LeftOff['at']>;
   apply(ev: ThreadEvent): void;
   selectThread(tid: string | null): Promise<void>;
   newThread(projectId: string, templateId?: string): Promise<void>;
@@ -197,6 +209,8 @@ interface AppState {
 }
 
 let toastSeq = 1;
+/** Counts the threads picked, so one still being read gives way to the next. */
+let picked = 0;
 /** Threads whose side chat is being opened right now. */
 const sideOpening = new Set<string>();
 
@@ -214,6 +228,39 @@ function upsert(items: Item[], item: Item): Item[] {
   const next = items.slice();
   next[i] = item;
   return next;
+}
+
+/**
+ * Streamed text waits here for a moment, by thread and item, and goes in as one change: a quick model sends hundreds of
+ * pieces a second, and each change draws the thread again. Anything that replaces items puts it in first (`flush`).
+ */
+const FLUSH_MS = 30;
+const streamed = new Map<string, Map<string, string>>();
+let flushing: ReturnType<typeof setTimeout> | undefined;
+
+function flush(): void {
+  clearTimeout(flushing);
+  flushing = undefined;
+  if (!streamed.size) return;
+  const got = [...streamed];
+  streamed.clear();
+  useApp.setState((s) => {
+    const views = { ...s.views };
+    for (const [tid, texts] of got) {
+      const v = views[tid];
+      if (v) views[tid] = { ...v, items: v.items.map((it) => (texts.has(it.id) && (it.kind === 'text' || it.kind === 'thinking') ? { ...it, text: it.text + texts.get(it.id) } : it)) };
+    }
+    return { views };
+  });
+}
+
+/** How many threads that are not on screen keep their transcript in the window. An older one is read again when it is opened. */
+const KEEP_VIEWS = 6;
+function keptViews(s: AppState): Record<string, ThreadView> {
+  const shown = [s.activeThreadId, s.besideTid];
+  const side = s.threads.filter((t) => shown.includes(t.id)).map((t) => t.sideId);
+  const keep = new Set([...shown, ...side, ...s.recent.slice(0, KEEP_VIEWS + 1)]);
+  return Object.fromEntries(Object.entries(s.views).filter(([tid]) => keep.has(tid) || s.running[tid]));
 }
 
 /** The window width (px) from which the Preview and Changes panels fit beside the thread together. */
@@ -263,8 +310,11 @@ export const useApp = create<AppState>((set, get) => ({
   setShowTour: (v) => set({ showTour: v }),
   setShowImport: (v) => set({ showImport: v }),
   showPreview: false,
+  showLive: false,
+  // It takes the place of the preview and the side chat; Changes stays where two panels fit.
+  setShowLive: (v) => set(v ? { showLive: true, showPreview: false, showSide: false, besideTid: null, ...(window.innerWidth < TWO_PANELS ? { showChanges: false } : {}) } : { showLive: false }),
   // Preview and Changes side by side need a wide window. On a narrower one, opening one closes the other.
-  setShowPreview: (v) => set(v ? { showPreview: true, showSide: false, besideTid: null, ...(window.innerWidth < TWO_PANELS ? { showChanges: false } : {}) } : { showPreview: false }),
+  setShowPreview: (v) => set(v ? { showPreview: true, showLive: false, showSide: false, besideTid: null, ...(window.innerWidth < TWO_PANELS ? { showChanges: false } : {}) } : { showPreview: false }),
   showServers: false,
   setShowServers: (v) => set({ showServers: v }),
   showIssue: false,
@@ -274,13 +324,15 @@ export const useApp = create<AppState>((set, get) => ({
   async openBeside(tid) {
     if (!tid || tid === get().activeThreadId) return set({ besideTid: null });
     // Beside takes the place of the side chat, the preview and the changes panel.
-    set({ besideTid: tid, showSide: false, showPreview: false, showChanges: false });
+    set({ besideTid: tid, showSide: false, showLive: false, showPreview: false, showChanges: false });
     if (!get().views[tid]) await get().loadView(tid);
     if (get().threads.find((t) => t.id === tid)?.unread) void window.krypt.organise(tid, { unread: false });
   },
-  setShowSide: (v) => set({ showSide: v }),
+  setShowSide: (v) => set(v ? { showSide: true, showLive: false } : { showSide: false }),
   async loadView(tid) {
     const view = await window.krypt.loadThread(tid);
+    // What came in before the answer is in the answer already.
+    flush();
     if (view) set((s) => ({ views: { ...s.views, [tid]: view }, running: { ...s.running, [tid]: view.running } }));
   },
   async openSide(tid, question, fresh) {
@@ -298,7 +350,7 @@ export const useApp = create<AppState>((set, get) => ({
         set((s) => ({ threads: [...s.threads.filter((t) => t.id !== meta.id), meta] }));
       }
       await get().loadView(sid);
-      set({ showSide: true });
+      set({ showSide: true, showLive: false });
       if (question?.trim()) await window.krypt.send(sid, question.trim());
     } finally {
       sideOpening.delete(tid);
@@ -331,6 +383,21 @@ export const useApp = create<AppState>((set, get) => ({
   setAutomations: (v) => set({ automations: v.list, hookBase: v.hookBase }),
   showAutomations: false,
   showBrain: false,
+  editHome: false,
+  setEditHome: (v) => {
+    // Arranging happens on the home screen itself: whatever stood in its place goes.
+    if (v) void get().selectThread(null);
+    set(v ? { editHome: true, showSettings: false, showPlugins: false, showAutomations: false, showBrain: false } : { editHome: false });
+  },
+  async doProfile(op) {
+    // A note still being typed saves when it loses focus: into its own profile, not the next one.
+    (document.activeElement as HTMLElement | null)?.blur();
+    const r = await window.krypt.myProfiles.do(op);
+    if (r.error) get().toast('warn', r.error);
+    applyLook(r.settings.look);
+    set({ settings: r.settings });
+    return !r.error;
+  },
   brainAt: null,
   openBrain: (id) => {
     set({ brainAt: id });
@@ -367,6 +434,7 @@ export const useApp = create<AppState>((set, get) => ({
   openFind: () => set((s) => ({ find: s.find + 1 })),
   closeFind: () => set({ find: 0 }),
   showTerminal: false,
+  termOpened: false,
   termCommand: null,
   toasts: [],
   limits: [],
@@ -374,14 +442,30 @@ export const useApp = create<AppState>((set, get) => ({
 
   async boot() {
     const b = await window.krypt.boot();
-    set({ ready: true, home: b.home, version: b.version, claudeFound: b.claudeFound, guideNow: b.guideNow, voiceKey: b.voiceKey, projects: b.projects, threads: b.threads, settings: b.settings, providers: b.providers, connectors: b.connectors, limits: b.limits, signedIn: b.signedIn, automations: b.automations, hookBase: b.hookBase, browser: b.browser, facts: b.memory, tasks: b.tasks, phone: b.phone, running: Object.fromEntries(b.running.map((id) => [id, true])), keysPlain: b.keysPlain });
+    // Unloaded in the tray meanwhile (lib/rest.ts): its threads come along, so it opens on them and not on the home screen.
+    const was = b.left?.state;
+    if (!was) dropAlong();
+    const views: Record<string, ThreadView> = Object.fromEntries((b.leftViews ?? []).map((v) => [v.meta.id, v]));
+    const there = (tid: string | null): string | null => (tid && views[tid] ? tid : null);
+    set({ ...(was ? { ...was, activeThreadId: there(was.activeThreadId), besideTid: there(was.besideTid), views } : {}), ready: true, home: b.home, version: b.version, claudeFound: b.claudeFound, guideNow: b.guideNow, voiceKey: b.voiceKey, projects: b.projects, threads: b.threads, settings: b.settings, providers: b.providers, connectors: b.connectors, limits: b.limits, signedIn: b.signedIn, automations: b.automations, hookBase: b.hookBase, browser: b.browser, facts: b.memory, tasks: b.tasks, phone: b.phone, running: Object.fromEntries(b.running.map((id) => [id, true])), keysPlain: b.keysPlain });
     document.documentElement.classList.toggle('perf-flat', b.settings.flatVisuals);
     applyLook(b.settings.look);
     dropDrafts(b.threads);
     // The app opens on the home screen; the last thread is one click away in the sidebar.
+    return b.left?.at;
   },
 
   apply(ev) {
+    if (ev.type === 'delta') {
+      if (!get().views[ev.threadId]) return;
+      // Counted for the live speed as it arrives.
+      rate.feed(ev.threadId, ev.text.length);
+      const texts = streamed.get(ev.threadId) ?? new Map<string, string>();
+      streamed.set(ev.threadId, texts.set(ev.itemId, (texts.get(ev.itemId) ?? '') + ev.text));
+      flushing ??= setTimeout(flush, FLUSH_MS);
+      return;
+    }
+    if (ev.type !== 'doing' && ev.type !== 'speed') flush();
     set((s) => {
       if (ev.type === 'running') {
         // A new turn starts without the last one's speed.
@@ -400,29 +484,31 @@ export const useApp = create<AppState>((set, get) => ({
       const v = s.views[ev.threadId];
       if (!v) return {};
       if (ev.type === 'reset') return { views: { ...s.views, [ev.threadId]: { ...v, items: ev.items } } };
-      if (ev.type === 'upsert') return { views: { ...s.views, [ev.threadId]: { ...v, items: upsert(v.items, ev.item) } } };
-      // delta: append streamed text to its item (and count it for the live speed)
-      rate.feed(ev.threadId, ev.text.length);
-      const i = v.items.findIndex((x) => x.id === ev.itemId);
-      if (i < 0) return {};
-      const it = v.items[i];
-      if (it.kind !== 'text' && it.kind !== 'thinking') return {};
-      const items = v.items.slice();
-      items[i] = { ...it, text: it.text + ev.text };
-      return { views: { ...s.views, [ev.threadId]: { ...v, items } } };
+      return { views: { ...s.views, [ev.threadId]: { ...v, items: upsert(v.items, ev.item) } } };
     });
   },
 
   async selectThread(tid) {
+    const mine = ++picked;
+    const was = get();
+    const load = tid ? window.krypt.loadThread(tid) : null;
+    // A thread not read before: the page on screen stays until its conversation is here, so nothing blank is drawn in
+    // between. A slow one (a huge thread, a sleeping disk) shows the placeholder in App.tsx after a moment.
+    const early = load && !was.views[tid!] ? await Promise.race([load.catch(() => null), new Promise<null>((r) => setTimeout(r, 200, null))]) : null;
+    // Another thread, or Home, was picked meanwhile.
+    if (mine !== picked) return;
     // Boxes save when they lose focus, and one taken away by a key (Ctrl+Tab) or a notification never does. Not on the
     // thread already on screen: that would take the cursor out of its message box.
     const at = get();
     if (tid !== at.activeThreadId || at.showSettings || at.showPlugins || at.showAutomations || at.showBrain) (document.activeElement as HTMLElement | null)?.blur();
     // Find belongs to the thread it was opened on.
-    set((s) => ({ activeThreadId: tid, recent: tid ? [tid, ...s.recent.filter((x) => x !== tid)].slice(0, 30) : s.recent, find: 0, showPlugins: false, showSettings: false, showAutomations: false, showBrain: false, ...(s.besideTid === tid ? { besideTid: null } : {}) }));
-    if (!tid) return;
+    // A page opened meanwhile stays in front of it.
+    set((s) => ({ activeThreadId: tid, recent: tid ? [tid, ...s.recent.filter((x) => x !== tid)].slice(0, 30) : s.recent, find: 0, showPlugins: s.showPlugins && !was.showPlugins, showSettings: s.showSettings && !was.showSettings, showAutomations: s.showAutomations && !was.showAutomations, showBrain: s.showBrain && !was.showBrain, ...(s.besideTid === tid ? { besideTid: null } : {}), ...(early ? { views: { ...keptViews(s), [tid!]: early }, running: { ...s.running, [tid!]: early.running } } : {}) }));
+    if (!load || !tid) return;
     localStorage.setItem('agent.lastThread', tid);
-    const view = await window.krypt.loadThread(tid);
+    if (early) return;
+    const view = await load;
+    flush();
     if (!view) {
       // Gone (deleted elsewhere): don't leave the window waiting on it.
       if (get().activeThreadId === tid && !get().views[tid]) {
@@ -431,7 +517,7 @@ export const useApp = create<AppState>((set, get) => ({
       }
       return;
     }
-    set((s) => ({ views: { ...s.views, [tid]: view }, running: { ...s.running, [tid]: view.running } }));
+    set((s) => ({ views: { ...keptViews(s), [tid]: view }, running: { ...s.running, [tid]: view.running } }));
   },
 
   async openKip(fresh) {
@@ -471,7 +557,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   knowProject(p) {
-    set((s) => ({ projects: s.projects.some((x) => x.id === p.id) ? s.projects : [...s.projects, p] }));
+    // One it has may come again changed: a scratch folder made a project from the terminal.
+    set((s) => ({ projects: s.projects.some((x) => x.id === p.id) ? s.projects.map((x) => (x.id === p.id ? p : x)) : [...s.projects, p] }));
   },
 
   async addProject() {
@@ -565,10 +652,10 @@ export const useApp = create<AppState>((set, get) => ({
     set({ settings });
   },
 
-  setShowChanges: (v) => set(v ? { showChanges: true, showSide: false, besideTid: null, ...(window.innerWidth < TWO_PANELS ? { showPreview: false } : {}) } : { showChanges: false }),
+  setShowChanges: (v) => set(v ? { showChanges: true, showSide: false, besideTid: null, ...(window.innerWidth < TWO_PANELS ? { showPreview: false, showLive: false } : {}) } : { showChanges: false }),
   setShowSettings: (v) => set(v ? { showSettings: true, showPlugins: false, showAutomations: false, showBrain: false } : { showSettings: false }),
   setShowPalette: (v) => set({ showPalette: v }),
-  setShowTerminal: (v) => set({ showTerminal: v }),
+  setShowTerminal: (v) => set({ showTerminal: v, termOpened: v }),
   setTermCommand: (v) => set({ termCommand: v }),
   async newWorktreeThread(projectId) {
     const r = await window.krypt.createWorktreeThread(projectId);
@@ -590,8 +677,8 @@ export const useApp = create<AppState>((set, get) => ({
   toast(kind, text, action) {
     const id = toastSeq++;
     set((s) => ({ toasts: [...s.toasts, { id, kind, text, action }] }));
-    // A long one (what git needs before it can commit) stays long enough to be read.
-    setTimeout(() => get().dismiss(id), Math.min(30_000, Math.max(6000, text.length * 80)));
+    // A long one (what git needs before it can commit) stays long enough to be read, one with a button (Undo) to be pressed.
+    setTimeout(() => get().dismiss(id), Math.min(30_000, Math.max(action ? 15_000 : 6000, text.length * 80)));
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));

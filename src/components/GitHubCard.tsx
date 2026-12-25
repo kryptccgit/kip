@@ -105,8 +105,10 @@ const useGitHub = (): [GitHubView | null, (v: GitHubView) => void] => {
   return [v, setV];
 };
 
-export function GitHubCard() {
-  const [v, setV] = useGitHub();
+/** `plain`: inside a plugin's page, which has its own frame and tells the page what changed. */
+export function GitHubCard({ plain, onChange }: { plain?: boolean; onChange?: () => void } = {}) {
+  const [v, put] = useGitHub();
+  const setV = (n: GitHubView): void => (put(n), onChange?.());
   const [error, setError] = useState('');
   if (!v) return null;
   const agents = async (on: boolean): Promise<void> => {
@@ -115,8 +117,8 @@ export function GitHubCard() {
     if (r.ok) setV(r.value);
   };
   return (
-    <div data-github={v.login ?? ''} className="glass-card mb-6 rounded-xl p-4">
-      <div className="flex items-center gap-3">
+    <div data-github={v.login ?? ''} className={plain ? '' : 'glass-card mb-6 rounded-xl p-4'}>
+      <div className={plain && !v.login ? 'hidden' : 'flex items-center gap-3'}>
         <Github className="h-5 w-5 shrink-0 text-white/80" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-white">{v.login ? `GitHub: ${v.login}` : 'Link your GitHub'}</div>
@@ -128,8 +130,8 @@ export function GitHubCard() {
           </button>
         )}
       </div>
-      <div className="mt-4">
-        {v.login ? (
+      <div className={plain ? '' : 'mt-4'}>
+        {v.login ? plain ? null : (
           <div className="flex items-center gap-3 border-t border-white/[0.07] pt-3">
             <div className="min-w-0 flex-1">
               <div className="text-sm text-white/90">Let agents use it</div>

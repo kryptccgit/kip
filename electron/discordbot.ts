@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import WebSocket from 'ws';
+import type WebSocket from 'ws';
 import type { Decision, IslandAsk, IslandThread, JobFrom, Task } from '../shared/types';
 import { askMessage, jobOf, KIP_FAILED, KIP_HELLO, KIP_NAME, KIP_WAITS, pieces, TEXT_ONLY } from '../shared/kipsay';
 import { askLine } from '../shared/plain';
@@ -373,12 +373,14 @@ async function connect(resume: boolean): Promise<void> {
       return again(false);
     }
   }
+  // Loaded on first use: most people run no bot.
+  const Socket = (await import('ws')).default;
   if (stopped || mine !== gen) return;
-  const sock = new WebSocket(`${url.replace(/\/+$/, '')}/?v=10&encoding=json`);
+  const sock = new Socket(`${url.replace(/\/+$/, '')}/?v=10&encoding=json`);
   ws = sock;
   acked = true;
   const send = (op: number, d: unknown): void => {
-    if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ op, d }));
+    if (sock.readyState === Socket.OPEN) sock.send(JSON.stringify({ op, d }));
   };
   const heartbeat = (ms: number): void => {
     if (ws !== sock) return;

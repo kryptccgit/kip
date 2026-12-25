@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ThreadMeta } from '@shared/types';
+import type { MoveChoice, ThreadMeta } from '@shared/types';
 import { useApp } from '../state/store';
 import { CheckBar } from './Checks';
 import { cls } from '../lib/format';
+import { threadPick } from '../lib/models';
+import { useSimple } from '../lib/simple';
+import { autoLabel } from '../lib/threadPick';
+import { choiceText, waitLine } from '../lib/waitText';
 
 // The context meter in the composer's footer, and the note that shows when a
 // long conversation has left the prompt cache. Numbers come from Claude
@@ -126,11 +130,6 @@ export function ContextMeter({ meta, running }: { meta: ThreadMeta; running: boo
   );
 }
 
-/**
- * Above the message box: the thread is waiting for a usage limit to reset, or
- * its long conversation has left the prompt cache, so the next message sends
- * all of it again at full price.
- */
 /** Ask the goal editor above the message box to open (the palette and /goal do). */
 export const openGoalEditor = (tid: string, text = ''): void => void window.dispatchEvent(new CustomEvent('krypt:goal', { detail: { tid, text } }));
 
@@ -176,7 +175,7 @@ function GoalBar({ meta }: { meta: ThreadMeta }) {
     );
   }
   if (!g) return null;
-  const head = g.status === 'met' ? 'Goal met' : g.status === 'gaveUp' ? `Goal not met after ${g.tries} ${g.tries === 1 ? 'turn' : 'turns'}` : g.status === 'paused' ? 'Goal paused' : `Goal, turn ${g.tries} of ${g.attempts}`;
+  const head = g.status === 'met' ? 'Goal met' : g.status === 'gaveUp' ? `Goal not met after ${g.tries} ${g.tries === 1 ? 'turn' : 'turns'}` : g.status === 'paused' ? 'Goal paused' : g.out && meta.wait ? 'Goal waits for a limit to reset' : g.team ? 'Goal waits for its teammates' : `Goal, turn ${g.tries} of ${g.attempts}`;
   return (
     <div className="mb-2 flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs text-white/75">
       <span className="min-w-0 flex-1 truncate" title={`${g.text}${g.check ? `\nCheck: ${g.check}` : ''}${g.note ? `\n${g.note}` : ''}`}>
@@ -210,6 +209,91 @@ export function ThreadNotes(props: { meta: ThreadMeta; running: boolean }) {
   );
 }
 
+/**
+ * The thread hit a limit and waits for it: when it carries on, and the AIs it could carry on with now. Main decides who
+ * those are (runner.moveChoices). Once the person picked another model themselves, it only asks whether to go on.
+ */
+function WaitBar({ meta, now }: { meta: ThreadMeta; now: number }) {
+  const w = meta.wait!;
+  const providers = useApp((s) => s.providers);
+  const limits = useApp((s) => s.limits);
+  const toast = useApp((s) => s.toast);
+  const simple = useSimple();
+  const [choices, setChoices] = useState<MoveChoice[]>([]);
+  const [always, setAlways] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // Asked again when something else runs out or is turned on: a button must not lead to an AI that is out.
+  useEffect(() => {
+    if (w.moved) return setChoices([]);
+    let live = true;
+    void window.krypt.moveChoices(meta.id).then((c) => live && setChoices(c), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [meta.id, w.moved, w.until, limits, providers]);
+  const act = (p: Promise<string | null>): void => {
+    setBusy(true);
+    void p
+      .catch((e) => (e as Error).message)
+      .then((err) => err && toast('warn', err))
+      .finally(() => setBusy(false));
+  };
+  const moveOn = async (c: MoveChoice): Promise<string | null> => {
+    const err = await window.krypt.moveOn(meta.id, c.key);
+    if (err || !always) return err;
+    // Read now: the list may have changed while it moved.
+    const s = useApp.getState();
+    if (!s.settings.failover.includes(c.key)) await s.saveSettings({ failover: [...s.settings.failover, c.key] });
+    return null;
+  };
+  const on = threadPick(meta, providers);
+  const BTN = 'shrink-0 rounded-lg border border-white/10 px-2.5 py-1 font-semibold text-white/80 hover:bg-white/[0.06] disabled:opacity-40';
+  return (
+    <div data-wait className="mb-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs text-white/75">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1" title={w.moved ? undefined : w.why}>
+          {waitLine(w, autoLabel(w.key ?? on, providers), autoLabel(on, providers), now)}
+        </span>
+        {w.moved ? (
+          <>
+            <button type="button" disabled={busy} onClick={() => act(window.krypt.carryOnNow(meta.id))} className={BTN}>
+              Carry on
+            </button>
+            {/* A goal or a job that waits for this thread has to hear that it does not go on. */}
+            <button type="button" onClick={() => void window.krypt.cancelWait(meta.id)} className="shrink-0 text-white/45 hover:text-white/80" title="Leave the task where it stopped">
+              Not now
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => void window.krypt.cancelWait(meta.id)} className={BTN}>
+            Stop waiting
+          </button>
+        )}
+      </div>
+      {choices.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {choices.map((c) => (
+            <button key={c.key} type="button" disabled={busy} onClick={() => act(moveOn(c))} className={cls(BTN, 'max-w-full truncate')}>
+              {choiceText(c)}
+            </button>
+          ))}
+          {/* Simple has no page to take a backup off again. */}
+          {!simple && (
+            <label className="flex items-center gap-1.5 text-[11px] text-white/45" title="Adds the AI you press to your backups. A thread that runs out then moves to it by itself. Change the list in Settings, General.">
+              <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} /> Do this from now on
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Above the message box: the thread is waiting for a usage limit to reset, or
+ * its long conversation has left the prompt cache, so the next message sends
+ * all of it again at full price.
+ */
 function OtherNotes({ meta, running }: { meta: ThreadMeta; running: boolean }) {
   const [now, setNow] = useState(Date.now());
   const [hidden, setHidden] = useState<string | null>(null);
@@ -217,19 +301,7 @@ function OtherNotes({ meta, running }: { meta: ThreadMeta; running: boolean }) {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
-  if (meta.wait) {
-    const when = new Date(meta.wait.until).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    return (
-      <div className="mb-2 flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs text-white/75">
-        <span className="min-w-0 flex-1">
-          Out of quota ({meta.wait.why}). This thread carries on by itself {meta.wait.until > now ? `at ${when}, when the limit resets` : 'in a moment'}.
-        </span>
-        <button type="button" onClick={() => void window.krypt.cancelWait(meta.id)} className="shrink-0 rounded-lg border border-white/10 px-2.5 py-1 font-semibold text-white/80 hover:bg-white/[0.06]">
-          Stop waiting
-        </button>
-      </div>
-    );
-  }
+  if (meta.wait) return <WaitBar key={meta.id} meta={meta} now={now} />;
   const c = meta.context;
   const key = `${meta.id}:${meta.updatedAt}`;
   const idle = now - meta.updatedAt;

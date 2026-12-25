@@ -24,6 +24,10 @@ function shell(): { file: string; args: string[] } {
   return { file: process.env.KRYPT_SHELL || process.env.SHELL || '/bin/bash', args: ['-l'] };
 }
 
+/** What was printed, without the questions in it (what are you, where is the cursor, which colours): the panel would answer them again, into the shell. */
+// eslint-disable-next-line no-control-regex
+export const answered = (s: string): string => s.replace(/\x1b\[[>=?]?[\d;]*(?:c|n|x)|\x1b\[>[\d;]*q|\x1b\[\??[\d;]*\$p|\x1b\][\d;]+;\?(?:\x07|\x1b\\)/g, '');
+
 /**
  * Open the folder's terminal, or reattach to it. Returns what it printed so far.
  * With `program`, that one program runs in place of a shell (Claude Code's own
@@ -33,7 +37,7 @@ export function open(key: string, cwd: string, cols: number, rows: number, extra
   const t = terms.get(key);
   if (t) {
     t.pty.resize(Math.max(cols, 10), Math.max(rows, 4));
-    return t.backlog;
+    return answered(t.backlog);
   }
   // Loaded on first use: a native module, and most sessions never open a terminal.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -44,7 +48,7 @@ export function open(key: string, cwd: string, cols: number, rows: number, extra
   // A shell gets the person's variables for every project; a program run in the shell's place (the sign-in) does not.
   if (!program) envvars.ownCommand(env);
   Object.assign(env, extra);
-  const p = pty.spawn(sh.file, sh.args, { name: 'xterm-256color', cols: Math.max(cols, 10), rows: Math.max(rows, 4), cwd, env, useConpty: true });
+  const p = pty.spawn(sh.file, sh.args, { name: 'xterm-256color', cols: Math.max(cols, 10), rows: Math.max(rows, 4), cwd, env, useConpty: true, useConptyDll: true });
   const term: Term = { pty: p, backlog: '' };
   terms.set(key, term);
   p.onData((d) => {

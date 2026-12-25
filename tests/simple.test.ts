@@ -19,10 +19,10 @@ test('two choices out of an agent’s own modes', () => {
 });
 test('Simple’s bar: the Brain, and the rest behind the dots', () => {
   const s = railSplit(undefined, true);
-  assert.deepEqual(s.pinned, ['brain']);
+  assert.deepEqual(s.pinned, ['list', 'brain']);
   assert.deepEqual(s.rest, ['search', 'automations', 'activity', 'board', 'plugins']);
-  assert.deepEqual(railToggle(undefined, 'search', undefined, true), ['brain', 'search']);
-  assert.deepEqual(railSplit(['search', 'models'], true, ['brain']).pinned, ['search'], 'a pin of their own stays');
+  assert.deepEqual(railToggle(undefined, 'search', undefined, true), ['list', 'brain', 'search']);
+  assert.deepEqual(railSplit(['search', 'models'], true, ['list', 'brain']).pinned, ['search'], 'a pin of their own stays');
 });
 test('an approval in plain words, whatever the agent calls its step', () => {
   assert.equal(askTitle('Set-Content -LiteralPath hello.txt', 'execute'), 'Can it run this command?');

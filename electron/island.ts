@@ -1,7 +1,5 @@
-import * as applog from './applog';
-import { openExternal } from './open';
-import { BrowserWindow, globalShortcut, screen, shell } from 'electron';
-import { onEveryDesktop, overlaysWork } from './overlays';
+import { globalShortcut, screen, type BrowserWindow } from 'electron';
+import { openOverlay, overlaysWork, watchCursor, type OverlayDeps } from './overlays';
 import type { IslandState } from '../shared/types';
 
 // Kip's island: a second, transparent, always-on-top window centred along the
@@ -17,22 +15,21 @@ import type { IslandState } from '../shared/types';
 const SIZE = { w: 600, h: 560 };
 export const SHORTCUT = 'CommandOrControl+Alt+K';
 
-export interface IslandDeps {
-  preload: string;
-  load(win: BrowserWindow, hash: string): void;
+export interface IslandDeps extends OverlayDeps {
   state(): IslandState;
   log(level: 'info' | 'warn' | 'error', msg: string): void;
 }
 
 let deps: IslandDeps;
 let win: BrowserWindow | null = null;
+/** Turned on: its window is there, or on its way (openOverlay). */
+let on = false;
 let rect = { x: 0, y: 0, w: 0, h: 0 };
 let over = false;
 /** The ask box has the keyboard: the island stays open until it is let go. Never a reason to take the mouse: the window is
  * far taller than what it draws, and a click under the panel belongs to the app there (it also lets go of the keyboard). */
 let typing = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
-let watcher: ReturnType<typeof setInterval> | null = null;
 
 export function init(d: IslandDeps): void {
   deps = d;
@@ -54,62 +51,37 @@ export function show(): void {
     win.showInactive();
     return;
   }
-  lastSent = ''; // a new window has seen nothing yet
-  win = new BrowserWindow({
-    // Its own name: a recorder lists windows by title, and picked this see-through one for the app's.
-    title: 'Kip island',
-    width: SIZE.w,
-    height: SIZE.h,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    alwaysOnTop: true,
-    show: false,
-    backgroundColor: '#00000000',
-    webPreferences: { preload: deps.preload, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
-  });
-  win.on('page-title-updated', (e) => e.preventDefault());
-  // Never the main window's zoom (Settings, Appearance, Size): the hit test reads the box the page reports in its own pixels.
-  win.webContents.setZoomMode('isolated');
-  applog.watch(win.webContents, 'island');
-  win.setAlwaysOnTop(true, 'screen-saver');
-  onEveryDesktop(win);
-  win.setIgnoreMouseEvents(true, { forward: true });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void openExternal(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
-  // Clicking elsewhere takes the keyboard away: the island may close again.
-  win.on('blur', () => setTyping(false));
-  win.on('closed', () => {
-    win = null;
-    over = false;
-    typing = false;
-  });
-  deps.load(win, 'island');
-  win.once('ready-to-show', () => {
-    place();
-    win?.showInactive();
-    push();
-  });
-  watcher ??= setInterval(watch, 40);
+  on = true;
+  openOverlay(deps, 'island', { title: 'Kip island', width: SIZE.w, height: SIZE.h }, () => on && !win, made);
+  watchCursor('island', watch);
   // The shortcut may still be the one that brings a hidden island back: it opens the island from now on.
   globalShortcut.unregister(SHORTCUT);
   if (!globalShortcut.register(SHORTCUT, summon)) deps.log('warn', `island: ${SHORTCUT} is taken by another app`);
 }
 
+function made(w: BrowserWindow): void {
+  win = w;
+  // A new window has seen nothing yet.
+  lastSent = '';
+  over = false;
+  typing = false;
+  w.setIgnoreMouseEvents(true, { forward: true });
+  // Clicking elsewhere takes the keyboard away: the island may close again.
+  w.on('blur', () => setTyping(false));
+  w.on('closed', () => void (win === w && (win = null)));
+  w.once('ready-to-show', () => {
+    if (win !== w) return;
+    place();
+    w.showInactive();
+    push();
+  });
+}
+
 /** Take the island off the screen. With wake (hidden from its own button), the shortcut still brings it back. */
 export function hide(wake?: () => void): void {
   globalShortcut.unregister(SHORTCUT);
-  if (watcher) clearInterval(watcher);
-  watcher = null;
+  on = false;
+  watchCursor('island', null);
   win?.destroy();
   win = null;
   if (wake && !globalShortcut.register(SHORTCUT, wake)) deps.log('warn', `island: ${SHORTCUT} is taken by another app`);
@@ -154,9 +126,9 @@ function hit(c: { x: number; y: number }): boolean {
 /** Whether a press here would land on the island (desktop tools ask: it has Allow buttons). */
 export const covers = (p: { x: number; y: number }): boolean => !!win && win.isVisible() && hit(p);
 
-function watch(): void {
+function watch(at: { x: number; y: number }): void {
   if (!win || !win.isVisible() || !rect.w) return;
-  const now = hit(screen.getCursorScreenPoint());
+  const now = hit(at);
   if (now === over) return;
   over = now;
   win.setIgnoreMouseEvents(!over, { forward: true });

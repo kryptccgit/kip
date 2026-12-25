@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, Loader2, MonitorUp, Plus, ShieldCheck } from 'lucide-react';
+import { deskReach } from '@shared/desk';
 import { startsOnAuto } from '@shared/agentTiers';
 import { autoRunsOn } from '@shared/tune';
 import { KIP, MODES, type PermissionMode } from '@shared/types';
 import { useApp } from '../state/store';
+import { hold } from '../lib/hold';
 import { claudeAccountNow } from './SimpleStart';
 import { anyAi } from '../lib/begin';
 import { HOME_BOX as HOME, keepDraft, rememberSent, savedDrafts } from '../lib/drafts';
@@ -23,15 +25,18 @@ let kept = savedDrafts().find((d) => d.tid === HOME)?.text ?? '';
 /** The model and access picked here, kept until the app closes. Unset: what new threads start with in Settings. */
 let keptModel: string | null = null;
 let keptMode: PermissionMode | null = null;
+hold(() => !!(keptModel || keptMode));
 
 /** Home's own model and access: Settings' defaults until something is picked, and only for threads started here. */
-function useStart(): { menu: Parameters<typeof ModelMenu>[0]; mode: PermissionMode; setMode: (m: PermissionMode) => void; agent?: string; /** What the thread starts on. */ pid: string; apply: (tid: string) => Promise<string | null> } {
+function useStart(): { menu: Parameters<typeof ModelMenu>[0]; mode: PermissionMode; setMode: (m: PermissionMode) => void; agent?: string; /** What the thread starts on. */ pid: string; /** The AIs that share new work, when that decides instead. */ among: string[]; apply: (tid: string) => Promise<string | null> } {
   const s = useApp((x) => x.settings);
   const providers = useApp((x) => x.providers);
   const simple = useSimple();
   const [pickedModel, setModel] = useState(keptModel);
   const [pickedMode, setPickedMode] = useState(keptMode);
   const on = !!s.routing.enabled;
+  // Nothing picked here: the new thread starts on whichever of these has room (electron/spread.ts).
+  const among = s.share?.on ? providers.filter((p) => p.enabled && s.share!.ais.includes(p.id)).map((p) => p.name).sort((a, b) => a.localeCompare(b)) : [];
   const def = providers.find((p) => p.id === s.defaultProvider && p.enabled) ?? providers.find((p) => p.id === 'claude');
   const defValue = threadPick({ provider: def?.id ?? 'claude', model: def?.id === s.defaultProvider ? s.defaultModel : '' }, providers);
   const defAuto = startsOnAuto(s, def);
@@ -50,6 +55,7 @@ function useStart(): { menu: Parameters<typeof ModelMenu>[0]; mode: PermissionMo
     // On Auto too: an agent keeps its own access modes, so a pick made here would be dropped without a word.
     agent: prov?.kind === 'acp' ? prov.name : undefined,
     pid: prov?.id ?? 'claude',
+    among: !picked && among.length > 1 ? among : [],
     apply: async (tid) => {
       const K = window.krypt;
       if (picked === AUTO) await K.setAuto(tid, true);
@@ -59,7 +65,8 @@ function useStart(): { menu: Parameters<typeof ModelMenu>[0]; mode: PermissionMo
         const err = await K.setProvider(tid, pid, model);
         if (err) return err;
       }
-      if (pickedMode && prov?.kind !== 'acp') await K.setMode(tid, pickedMode);
+      const at = useApp.getState().threads.find((t) => t.id === tid)?.provider ?? prov?.id;
+      if (pickedMode && providers.find((p) => p.id === at)?.kind !== 'acp') await K.setMode(tid, pickedMode);
       return null;
     },
   };
@@ -79,7 +86,7 @@ export function HomeAsk() {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Handed over with the message: one thread, taken back as always. With "pick a window" on, the thread's own button asks which.
-  const canDesk = useApp((s) => !!s.settings.desktopTools && s.settings.desktopTools !== 'off' && !s.settings.desktopOneWindow);
+  const canDesk = useApp((s) => deskReach(s.settings, window.krypt.platform) !== 'off' && !s.settings.desktopOneWindow);
   const [deskOn, setDesk] = useState(false);
   const desk = canDesk && deskOn;
   const box = useRef<HTMLTextAreaElement>(null);
@@ -121,7 +128,7 @@ export function HomeAsk() {
     const before = s.activeThreadId;
     try {
       // The first look at Claude's sign-in takes a moment: here, while the words are still in sight. Kept after that.
-      if (start.pid === 'claude') await claudeAccountNow();
+      if (start.pid === 'claude' && !start.among.length) await claudeAccountNow();
       if (noAi(useApp.getState())) {
         setBusy(false);
         return setUp();
@@ -219,6 +226,11 @@ export function HomeAsk() {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
         </button>
       </div>
+      {!none && start.among.length > 0 && (
+        <div data-home-share className="mt-2 px-2 text-xs text-white/50">
+          Starts on whichever has room: {start.among.slice(0, -1).join(', ')} or {start.among.at(-1)}. Pick a model above to choose yourself.
+        </div>
+      )}
       {before && (
         <div data-home-new className="mt-2 flex flex-wrap items-center gap-x-1.5 px-2 text-xs text-white/50">
           <span>This starts a new chat in an empty folder.</span>

@@ -17,7 +17,7 @@ const held = (e: unknown): boolean => {
 };
 
 /** Run, retrying for up to about 2 s while the file is held. */
-function whileHeld<T>(run: () => T): T {
+export function whileHeld<T>(run: () => T): T {
   for (let i = 0; ; i++) {
     try {
       return run();
@@ -73,13 +73,15 @@ export function readJson<T>(file: string, fallback: T, log?: (msg: string) => vo
   return bak.ok ? bak.value : fallback;
 }
 
-export function writeJson(file: string, data: unknown, opts: { mode?: number; backup?: boolean } = {}): void {
+export const writeJson = (file: string, data: unknown, opts?: { mode?: number; backup?: boolean }): void => writeText(file, JSON.stringify(data), opts);
+
+export function writeText(file: string, text: string | Buffer, opts: { mode?: number; backup?: boolean } = {}): void {
   const { mode, backup = true } = opts;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   const fd = fs.openSync(tmp, 'w', mode);
   try {
-    fs.writeFileSync(fd, JSON.stringify(data));
+    fs.writeFileSync(fd, text);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);

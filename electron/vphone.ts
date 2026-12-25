@@ -19,6 +19,7 @@ import path from 'node:path';
 import { nativeImage } from 'electron';
 import { z } from 'zod';
 import { KIP } from '../shared/types';
+import * as live from './live';
 import * as mcphost from './mcphost';
 import * as ocr from './ocr';
 import * as store from './store';
@@ -195,6 +196,13 @@ function defineTools(tid: string, register: Reg): void {
     return { jpeg: img.toJPEG(75), w: size.width, h: size.height };
   };
 
+  /** For a person who watches Live: the screen a moment after a step. */
+  const show = (label: string): void =>
+    live.picture(tid, label, async () => {
+      await new Promise((ok) => setTimeout(ok, 500));
+      return { jpeg: (await grab()).jpeg };
+    });
+
   register('screenshot', { description: "A picture of the virtual iPhone's screen as it is now.", annotations: { readOnlyHint: true } }, async () =>
     run(async () => {
       const g = await grab();
@@ -232,6 +240,7 @@ function defineTools(tid: string, register: Reg): void {
   register('button', { description: "Press one of the phone's hardware buttons.", inputSchema: { name: z.enum(['home', 'power', 'volume-up', 'volume-down', 'wake']) } }, async (a: { name: string }) =>
     run(async () => {
       await rpc('input.button', { name: a.name });
+      show(`Press ${a.name}`);
       return text(`Pressed ${a.name}.`);
     }),
   );
@@ -239,6 +248,7 @@ function defineTools(tid: string, register: Reg): void {
   register('unlock', { description: 'Unlock the phone. It locks itself after about a minute idle, and a locked phone opens no app.' }, async () =>
     run(async () => {
       await rpc('screen.unlock');
+      show('Unlock');
       return text('Unlocked.');
     }),
   );
@@ -248,6 +258,7 @@ function defineTools(tid: string, register: Reg): void {
       if (!BUNDLE.test(a.bundle_id)) return fail('That is not a bundle id (letters, digits, dots and dashes, like com.example.app).');
       await rpc('screen.unlock').catch(() => undefined);
       await rpc('apps.launch', { bundle_id: a.bundle_id });
+      show(`Open ${a.bundle_id}`);
       return text(`Opened ${a.bundle_id}. Take a screenshot to see it.`);
     }),
   );
@@ -279,6 +290,7 @@ function defineTools(tid: string, register: Reg): void {
         await rpc('screen.unlock').catch(() => undefined);
         await rpc('apps.launch', { bundle_id: a.launch });
       }
+      show(`Install ${path.basename(real)}`);
       return text(`Installed ${path.basename(real)}${a.launch ? ` and opened ${a.launch}` : ''}. Take a screenshot to see it.`);
     }),
   );

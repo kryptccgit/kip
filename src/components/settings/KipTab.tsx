@@ -242,10 +242,11 @@ const RANK: PermissionMode[] = ['plan', 'default', 'acceptEdits', 'auto', 'bypas
 export function KipPermissions() {
   const settings = useApp((s) => s.settings);
   const save = useApp((s) => s.saveSettings);
-  // Kip never gives a thread more than your own default, and never past auto.
-  const limit = Math.min(RANK.indexOf(settings.defaultMode), RANK.indexOf('auto'));
-  const offered = MODES.filter((m) => RANK.indexOf(m.id) >= 0 && RANK.indexOf(m.id) <= RANK.indexOf('auto'));
-  const max = settings.kipMaxMode && RANK.indexOf(settings.kipMaxMode) <= limit ? settings.kipMaxMode : '';
+  // Up to your own default, or Full access when you say so here (kip.ts, kipMode).
+  const limit = RANK.indexOf(settings.defaultMode);
+  const can = (m: PermissionMode): boolean => m === 'bypassPermissions' || RANK.indexOf(m) <= limit;
+  const offered = MODES.filter((m) => RANK.includes(m.id));
+  const max = settings.kipMaxMode && can(settings.kipMaxMode) ? settings.kipMaxMode : '';
   return (
     <>
       <Heading note="What Kip may do to your other work. He never answers a thread's approvals, never changes these himself, and stops at your spending ceiling.">Permissions</Heading>
@@ -253,13 +254,13 @@ export function KipPermissions() {
         <Row label="Acts without asking" hint={settings.kipAsk ? 'Off: Kip asks you before he starts, messages or stops a thread, runs an automation or starts a job. Reading and looking never ask.' : 'Kip starts, messages and stops threads, runs automations and starts jobs, and tells you what he did. Off: each of those asks you first.'}>
           <Toggle on={!settings.kipAsk} onChange={(v) => void save({ kipAsk: !v })} />
         </Row>
-        <Row label="Most a thread of his may do" hint="The freest mode Kip may start or message a thread in. It is never more than your own default for new threads.">
-          <select value={max} onChange={(e) => void save({ kipMaxMode: (e.target.value || undefined) as PermissionMode | undefined })} className="input w-56 cursor-pointer py-1.5 text-xs" aria-label="Most a thread of Kip's may do">
+        <Row label="Threads he starts run in" hint={max === 'bypassPermissions' ? 'Full access: every thread Kip starts edits files and runs commands without asking you, and he may write to your threads that are in it.' : 'Your default for new threads, or stricter. Full access: his threads start in it, whatever your own default is. For anything freer than you pick here, he asks you on a card.'}>
+          <select value={max} onChange={(e) => void save({ kipMaxMode: (e.target.value || undefined) as PermissionMode | undefined })} className="input w-56 cursor-pointer py-1.5 text-xs" aria-label="Threads Kip starts run in">
             <option value="" className="bg-krypt-panel">
               Your default ({MODES.find((m) => m.id === RANK[limit])?.label ?? RANK[limit]})
             </option>
             {offered.map((m) => (
-              <option key={m.id} value={m.id} disabled={RANK.indexOf(m.id) > limit} className="bg-krypt-panel">
+              <option key={m.id} value={m.id} disabled={!can(m.id)} className="bg-krypt-panel">
                 {m.label}
               </option>
             ))}

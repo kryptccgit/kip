@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy, FolderOpen, Lightbulb, Loader2, LogIn, LogOut, Pencil, Plug, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { CONNECTOR_CATEGORIES, CONNECTOR_PRESETS, type ConnectorCategory, type ConnectorField, type ConnectorPreset } from '@shared/presets';
 import { CONNECTOR_PROMPTS } from '@shared/connectorPrompts';
-import { KIP, type Connector, type ExternalConnector } from '@shared/types';
+import { type Connector, type ExternalConnector } from '@shared/types';
+import { tryPrompt as putPrompt } from '../../lib/tryPrompt';
 import { useApp } from '../../state/store';
 import { GlassSegmented } from '../glass/GlassSegmented';
 import { ConfirmDelete, Toggle } from '../ui';
@@ -317,19 +318,8 @@ export function ConnectorsTab() {
    * new thread in a project that can.
    */
   const tryPrompt = async (c: Connector, text: string): Promise<void> => {
-    const st = useApp.getState();
-    const scope = (c.projects ?? []).filter((id) => st.projects.some((x) => x.id === id));
-    const fits = (pid: string): boolean => pid !== KIP && (!scope.length || scope.includes(pid));
-    const open = st.threads.find((t) => t.id === st.activeThreadId);
-    if (open && !open.side && !open.settledAt && fits(open.projectId)) await st.selectThread(open.id);
-    else {
-      const last = [...st.threads].sort((a, b) => b.updatedAt - a.updatedAt).find((t) => fits(t.projectId) && st.projects.some((x) => x.id === t.projectId));
-      const pid = last?.projectId ?? st.projects.find((x) => fits(x.id))?.id;
-      if (!pid) return toast('warn', 'Add a project first: a thread needs a folder to work in.');
-      await st.newThread(pid);
-    }
-    const tid = useApp.getState().activeThreadId;
-    if (tid) useApp.getState().setDraft(tid, text, true);
+    const scope = (c.projects ?? []).filter((id) => useApp.getState().projects.some((x) => x.id === id));
+    await putPrompt(text, (pid) => !scope.length || scope.includes(pid));
   };
   const [external, setExternal] = useState<ExternalConnector[]>([]);
   const [q, setQ] = useState('');

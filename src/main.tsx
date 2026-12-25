@@ -1,15 +1,15 @@
-import React, { Component, useEffect, useState, type ReactNode } from 'react';
-import { applyLook } from './lib/look';
+import React, { Component, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
-import { Island } from './kip/Island';
-import { Dock } from './kip/Dock';
-import { Float } from './kip/Float';
-import { Center } from './kip/Center';
-import { useApp } from './state/store';
 import type { Sharing } from '@shared/types';
+import { beat } from './lib/beat';
+import { applyLook } from './lib/look';
 import { mask } from './lib/mask';
 import { setSharing } from './lib/screen';
+// The libraries' own styles first: ours, and the person's, go over them. Here and not where they are used, because a
+// style sheet that arrives with a page loaded later would come after ours and win.
+import '@xterm/xterm/css/xterm.css';
+import '@xyflow/react/dist/style.css';
+import 'katex/dist/katex.min.css';
 import './index.css';
 
 // An error outside a page (the sidebar, the backdrop, the composer) used to take the whole screen down and leave an empty
@@ -52,28 +52,46 @@ class RootBoundary extends Component<{ children: ReactNode }, { error: string | 
   }
 }
 
+beat(document);
+
+// The mode of last time, before the settings are here: a light app does not open dark first.
+if (localStorage.getItem('kip.light')) applyLook({ mode: 'light' });
+
+/** What a window draws. `useHome`: the person's home folder, where the window knows it. */
+interface Shown {
+  Page: ComponentType;
+  useHome?: () => string;
+}
 // The same page is Kip's island (its own transparent window) when loaded with #island, the thread dock with #dock,
-// the command center with #center, and floating Kip with #float.
-const island = location.hash === '#island';
-const dock = location.hash === '#dock';
-const center = location.hash === '#center';
-const float = location.hash === '#float';
-if (island || dock || center || float) {
-  // All four are see-through windows drawn like the island.
-  document.documentElement.classList.add('island');
+// the command center with #center, and floating Kip with #float. Each loads its own code and no more: an overlay that
+// took the whole app with it held the memory of a second one.
+const OVERLAYS: Partial<Record<string, () => Promise<Shown>>> = {
+  '#island': () => import('./kip/Island').then((m) => ({ Page: m.Island })),
+  '#dock': () => import('./kip/Dock').then((m) => ({ Page: m.Dock })),
+  '#center': () => import('./kip/Center').then((m) => ({ Page: m.Center })),
+  '#float': () => import('./kip/Float').then((m) => ({ Page: m.Float })),
+  '#live': () => import('./live/LiveWindow').then((m) => ({ Page: m.LiveWindow })),
+};
+const overlay = OVERLAYS[location.hash];
+if (overlay) {
+  // The four around Kip are see-through windows drawn like the island. Live is an ordinary one.
+  if (location.hash !== '#live') document.documentElement.classList.add('island');
   // The island has no settings of its own: it asks for the look and follows changes to it.
   void window.krypt.look.get().then(applyLook);
   window.krypt.look.onChange(applyLook);
 }
 
+const noHome = (): string => '';
+
 /**
  * Any window of the app. Streamer mode hides names, mail and keys in what is drawn (lib/mask.ts), and money and the home
  * folder through plain helpers (lib/screen.ts), so when it changes the whole page is drawn again from nothing: what was
- * drawn before the switch must not stay on screen, nor its dots after it.
+ * drawn before the switch must not stay on screen, nor its dots after it. The home folder comes with the first threads
+ * and settings, in one go, so nothing that names it is drawn before it is known.
  */
-function Window({ first }: { first: Sharing }): ReactNode {
+function Window({ first, shown: { Page, useHome = noHome } }: { first: Sharing; shown: Shown }): ReactNode {
   const [s, setS] = useState({ now: first, n: 0 });
-  const home = useApp((x) => x.home);
+  const home = useHome();
   useEffect(
     () =>
       window.krypt.sharing.onChange((now) => {
@@ -84,18 +102,32 @@ function Window({ first }: { first: Sharing }): ReactNode {
     [],
   );
   setSharing(s.now.on, home, s.now.money);
-  const key = `${s.n}:${home ? 1 : 0}`;
-  return island ? <Island key={key} /> : dock ? <Dock key={key} /> : center ? <Center key={key} /> : float ? <Float key={key} /> : <App key={key} />;
+  return <Page key={s.n} />;
 }
 
-// Nothing is drawn before the window knows what to hide.
-void window.krypt.sharing.get().then((first) => {
-  mask(first);
+const draw = (what: ReactNode): void =>
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-      <RootBoundary>
-        <Window first={first} />
-      </RootBoundary>
+      <RootBoundary>{what}</RootBoundary>
     </React.StrictMode>,
   );
-});
+// Nothing is drawn before the window knows what to hide. Switched while the code was still loading: the newer word counts.
+let newer: Sharing | null = null;
+const off = window.krypt.sharing.onChange((now) => (newer = now));
+Promise.all([window.krypt.sharing.get(), overlay ? overlay() : import('./AppWindow')]).then(
+  ([got, shown]) => {
+    off();
+    const first = newer ?? got;
+    mask(first);
+    draw(<Window first={first} shown={shown} />);
+  },
+  (e) => {
+    // A file of the app is missing: the boundary loads the window again once, then says so. Which one is for the log
+    // alone: its path has the person's name in it.
+    console.error(`[page error] ${(e as Error)?.message ?? e}`);
+    const Failed = (): ReactNode => {
+      throw new Error('A part of the app did not load.');
+    };
+    draw(<Failed />);
+  },
+);

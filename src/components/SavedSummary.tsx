@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import type { UsageReport } from '@shared/types';
 import { useApp } from '../state/store';
 import { ShareSavingsButton } from './ShareSavings';
+import { useAsked } from '../lib/asked';
 import { smallUsd } from '../lib/format';
 import { cash } from '../lib/screen';
 import { useUnit } from './UnitToggle';
@@ -14,8 +13,7 @@ const money = (n: number): string => cash(n >= 1000 ? `$${Math.round(n).toLocale
 const tokens = (n: number): string => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
 
 export function SavedSummary() {
-  const [r, setR] = useState<UsageReport | null>(null);
-  useEffect(() => void window.krypt.usageReport(30).then(setR), []);
+  const [r] = useAsked('usage');
   const tok = useUnit(r) === 'tokens';
   if (!r) return null;
   const sv = r.savings;

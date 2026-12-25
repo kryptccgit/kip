@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
 import type { ProviderConfig } from '../shared/types';
+import * as agentpaths from './agentpaths';
 import * as store from './store';
 import * as trim from './trim';
 
@@ -101,7 +102,7 @@ function kryptSetsOutput(base: Record<string, string>, cwd: string): boolean {
  * their inline config document, with `permission` set to ask. Ours wins here. Codex and Gemini have a mode that asks.
  */
 export function asks(p: ProviderConfig, base: Record<string, string>): Record<string, string> {
-  const key = kindOf(p) === 'krypt' ? 'KRYPT_CONFIG_CONTENT' : p.id === 'opencode' ? 'OPENCODE_CONFIG_CONTENT' : null;
+  const key = kindOf(p) === 'krypt' ? 'KRYPT_CONFIG_CONTENT' : p.id === 'opencode' ? 'OPENCODE_CONFIG_CONTENT' : agentpaths.isKilo(p) ? 'KILO_CONFIG_CONTENT' : null;
   if (!key) return {};
   let theirs: Json = {};
   try {

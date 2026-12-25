@@ -4,6 +4,7 @@ import { TOKEN_PRESETS } from '@shared/tokenPresets';
 import { untouched } from '@shared/agentTiers';
 import { inDollars, median, passed, passes, perPass, runsOn, tuneKey, versus } from '@shared/tune';
 import { TIERS, TIER_LABEL, type FindEstimate, type FindResult, type ScanArm, type ScanCost, type ScanEstimate, type ScanResult, type ScanRun, type ScanSize, type ScanState, type ScanTarget } from '@shared/types';
+import { useAsked } from '../../lib/asked';
 import { useApp } from '../../state/store';
 import { cls, smallUsd } from '../../lib/format';
 import { modelGroups, parsePick } from '../../lib/models';
@@ -54,7 +55,7 @@ const silent = (runs: ScanRun[], all: Array<{ runs: ScanRun[] }>): boolean => ru
 export function UsageScan() {
   const providers = useApp((s) => s.providers);
   const settings = useApp((s) => s.settings);
-  const [state, setState] = useState<ScanState | null>(null);
+  const [state, setState] = useAsked('scan');
   const [mode, setMode] = useState<'tune' | 'find'>(() => useApp.getState().scanPick?.mode ?? 'tune');
   // Each estimate with the picks it is for: the button waits until the one on screen is for what is picked now.
   const [gotEst, setEst] = useState<{ of: string; e: ScanEstimate } | null>(null);
@@ -89,10 +90,7 @@ export function UsageScan() {
   const find = gotFind?.of === of ? gotFind.e : null;
   const set = (next: string[]): void => setChosen([...new Set(next)]);
 
-  useEffect(() => {
-    void window.krypt.scanState().then(setState);
-    return window.krypt.onScan(setState);
-  }, []);
+  useEffect(() => window.krypt.onScan(setState), [setState]);
   const targets: ScanTarget[] = picks.map((k) => ({ provider: parsePick(k).pid, model: parsePick(k).model }));
   const connected = providers.map((p) => `${p.id}:${p.enabled}:${(p.models ?? []).length}`).join();
   useEffect(() => {

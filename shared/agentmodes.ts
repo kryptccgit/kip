@@ -13,6 +13,19 @@ export function modeRank(m: { id: string; name: string; description?: string }):
   return 3;
 }
 
+/** What an agent's mode is called here. Codex calls the one that asks before every change "Read-only", while it edits after each yes. */
+export const modeName = (m: { id: string; name: string; description?: string | null }): string =>
+  /read.?only/i.test(m.name) && modeRank({ id: m.id, name: m.name, description: m.description ?? undefined }) === 1 ? 'Ask first' : m.name;
+
+/**
+ * For an agent whose ask-first mode is a read-only sandbox (Codex): some of its models take that for a no and stop
+ * without asking. Said once, with the first message. Null for every other mode.
+ */
+export const asksLine = (m: { id: string; name: string; description?: string } | undefined): string | null =>
+  m && modeRank(m) === 1 && /read.?only/i.test(`${m.id} ${m.name}`)
+    ? 'While this thread is in "Ask first", files and commands that change something are read-only for you until the person says yes. That is not a no: to change a file or run what the sandbox refuses, ask for approval to run it outside the sandbox. They get a card with Yes and No. Do not stop at "read-only" without asking.'
+    : null;
+
 type AgentMode = { id: string; name: string; description?: string };
 type ModeState = { modes: AgentMode[]; mode?: string; options: Array<{ id: string; category?: string; value: string; choices: Array<{ value: string }> }> };
 

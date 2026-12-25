@@ -69,3 +69,10 @@ export function anchorOf(r: DiffRow): { side: 'new' | 'old'; line: number } | nu
   if (r.kind === 'del') return r.old === undefined ? null : { side: 'old', line: r.old };
   return null;
 }
+
+/** How many places a line takes in a monospaced font, about: a tab up to 4 (Tailwind's tab-size), Chinese and the like 2. */
+export function cells(text: string): number {
+  let n = 0;
+  for (const c of text) n += c === '\t' ? 4 - (n % 4) : c > '\u10ff' ? 2 : 1;
+  return n;
+}

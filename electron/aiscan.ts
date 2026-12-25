@@ -27,6 +27,7 @@ const SIGNS: Record<string, { cmds: string[]; dirs: string[]; signIn?: string }>
   gemini: { cmds: ['gemini'], dirs: ['.gemini'], signIn: 'oauth_creds.json' },
   copilot: { cmds: ['copilot'], dirs: ['.copilot'] },
   opencode: { cmds: ['opencode'], dirs: [path.join('.local', 'share', 'opencode'), path.join('.config', 'opencode')] },
+  kilo: { cmds: ['kilo'], dirs: [path.join('.local', 'share', 'kilo'), path.join('.config', 'kilo')] },
   qwen: { cmds: ['qwen'], dirs: ['.qwen'], signIn: 'oauth_creds.json' },
   // Grok Build's docs name an auth.json and keep everything else in ~/.grok; that it lives there is inferred.
   grok: { cmds: ['grok'], dirs: ['.grok'], signIn: 'auth.json' },
@@ -68,7 +69,7 @@ async function agent(id: string, name: string, command: string | undefined, enab
   // `grok` when that is installed (acp.ts launchOf), with no Node at all.
   const runs = command === 'npx' ? npx || (id === 'grok' && !!cmd) : !!(own || exe || cmd);
   // Used here, but its program is not: the app can fetch it from the agent's own release (OpenCode). OpenCode also when
-  // it was never here: setup offers it for its free models (the Free models card).
+  // it was never here: setup offers it for its free models (the Free models card). Kilo's are the same as Kilo Gateway's.
   const get = (found || id === 'opencode') && !runs ? agentprogram.source(agentprogram.needs(id, command), command) : null;
   // The desktop app alone, with no command line to run: say that the app is not what Kip Agent talks to.
   const appOnly = gui && !cli && command !== 'npx' && !runs;

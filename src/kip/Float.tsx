@@ -3,8 +3,9 @@ import { AppWindow, Loader2, Mic, Monitor, Plus, Send, Square, X } from 'lucide-
 import type { FloatState } from '@shared/types';
 import { FLOAT_PAD, FLOAT_SIZE } from '@shared/float';
 import { unmark } from '@shared/unmark';
-import { Markdown } from '../components/Markdown';
+import { CopyButton, Markdown } from '../components/Markdown';
 import { useDictation } from '../lib/voice';
+import { Head } from './Head';
 import { AskCard } from './Island';
 
 // Floating Kip (his own see-through window, electron/float.ts): the app's Kip head, anywhere on the screen. Drag it to
@@ -13,32 +14,6 @@ import { AskCard } from './Island';
 
 const cls = (...c: Array<string | false | null | undefined>): string => c.filter(Boolean).join(' ');
 const SAY_MS = 9000;
-
-/** The picture of Kip's head, with eyelids over its two eyes now and then. */
-function Head({ size, busy }: { size: number; busy: boolean }) {
-  const [shut, setShut] = useState(false);
-  useEffect(() => {
-    let t = 0;
-    const next = (): void => {
-      t = window.setTimeout(() => {
-        setShut(true);
-        t = window.setTimeout(() => {
-          setShut(false);
-          next();
-        }, 130);
-      }, 3500 + Math.random() * 3500);
-    };
-    next();
-    return () => window.clearTimeout(t);
-  }, []);
-  return (
-    <span className={cls('relative block', busy && 'animate-kip-bob')} style={{ width: size, height: size }}>
-      <img src="./kip.png" alt="" draggable={false} className="h-full w-full drop-shadow-[0_4px_10px_rgba(0,0,0,0.45)]" />
-      {/* The eyes sit at 34-43% and 57-66% across, 48-63% down in the picture. */}
-      {shut && [33.4, 56.4].map((x) => <span key={x} className="absolute bg-[#20183a]" style={{ left: `${x}%`, width: '10.2%', top: '47%', height: '17%' }} />)}
-    </span>
-  );
-}
 
 export function Float() {
   const [s, setS] = useState<FloatState | null>(null);
@@ -209,6 +184,7 @@ export function Float() {
               ) : (
                 <div key={m.id} className="select-text text-[12.5px] leading-snug text-white/90 [overflow-wrap:anywhere] [&_li]:text-[12.5px] [&_p]:text-[12.5px] [&_p]:leading-snug">
                   <Markdown source={m.text} />
+                  {!(s.running && m.id === lastId) && <CopyButton text={m.text} className="-ml-1.5 mt-1" />}
                 </div>
               ),
             )}

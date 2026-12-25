@@ -1,8 +1,10 @@
 // Reading a reply aloud with the computer's own voices (the Web Speech API), or with Piper when Local voices is set
 // up (Plugins): main runs it and hands back WAV bytes, played here. Nothing leaves the machine and nothing is billed.
 // One reply at a time.
+import { hold } from './hold';
 
 let now: string | null = null;
+hold(() => now !== null);
 let token = 0;
 /** Kept until they finish: Chromium drops the end event of an utterance that was garbage collected. */
 let keep: SpeechSynthesisUtterance[] = [];

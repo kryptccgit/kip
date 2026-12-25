@@ -14,7 +14,7 @@ const DAYS = 30;
 const ALLOW_AT = 3;
 const DENY_AT = 2;
 /** Answers a person gave (not a rule, not a Stop that closed the card). */
-const PERSON = new Set(['app', 'island', 'float', 'dock', 'center', 'phone', 'telegram', 'discord']);
+const PERSON = new Set(['app', 'island', 'float', 'dock', 'center', 'phone', 'telegram', 'discord', 'terminal']);
 const SHELLS = new Set(['Bash', 'PowerShell']);
 /** Commands whose second word says what they do. */
 const TWO = /^(git|npm|pnpm|yarn|bun|cargo|go|make|dotnet|pip|pip3|uv|gradle|gradlew|mvn|pytest|tsc|jest|vitest)$/;

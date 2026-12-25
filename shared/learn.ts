@@ -84,7 +84,7 @@ export interface Signals {
   ok: boolean;
 }
 /** What happened in a stretch of a thread. `first`: it starts at the thread's first message, which corrects nobody. */
-export function signalsOf(items: Item[], first: boolean): Signals {
+export function signalsOf(items: readonly Item[], first: boolean): Signals {
   const said = items.filter(typed).slice(first ? 1 : 0);
   const results = items.filter((i) => i.kind === 'result');
   let failed = false;
@@ -111,7 +111,7 @@ const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}â
  * The stretch as text for the reviewing model. What a tool printed is left out: it is long, and it is where a web page's
  * or a file's own words would come in and ask to be remembered.
  */
-export function digest(items: Item[], max = 24_000): string {
+export function digest(items: readonly Item[], max = 24_000): string {
   const lines: string[] = [];
   for (const i of items) {
     // Of the app's own messages the first line only: a command's output follows it.
@@ -181,7 +181,7 @@ export function parseReview(raw: string): Lesson[] | null {
 }
 
 /** How a thread's first task went, for the count. Null: no turn has ended. Only its first few messages are about it. */
-export function outcome(items: Item[]): { rough: boolean; tools: number } | null {
+export function outcome(items: readonly Item[]): { rough: boolean; tools: number } | null {
   const said = items.flatMap((i, n) => (typed(i) ? [n] : []));
   if (!said.length) return null;
   const mine = items.slice(said[0], said[5] ?? items.length);

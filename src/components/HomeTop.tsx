@@ -2,13 +2,15 @@ import { useUnit } from './UnitToggle';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, BookOpen, Bug, ChevronRight, Command, Download, Gauge, Globe, HelpCircle, Keyboard, MessageCircle, Play, Route, Scissors, Sparkles } from 'lucide-react';
-import type { ThreadMeta, UpdateState, UsageReport } from '@shared/types';
+import type { ThreadMeta, UpdateState } from '@shared/types';
 import { UPDATES_HEADING } from './settings/UpdatesSection';
 import { keyLabel } from '../lib/keys';
 import { updateNews } from '../lib/updates';
 import { TuneAutoLink } from './TuneAuto';
 import { TuneHere } from './TuneSetup';
-import { AUTO_REAL, PRESET_REAL, PRESET_TOKENS, TOKEN_PRESETS, presetSaving, tokenPresetOf, tokenPresetPatch, type TokenPresetId } from '@shared/tokenPresets';
+import { deskChosen } from '@shared/desk';
+import { AUTO_REAL, PRESET_REAL, TOKEN_PRESETS, presetSaving, presetStart, tokenPresetOf, tokenPresetPatch, type TokenPresetId } from '@shared/tokenPresets';
+import { askAhead, useAsked } from '../lib/asked';
 import { useApp } from '../state/store';
 import { cls, smallUsd } from '../lib/format';
 import { DISCORD, GUIDE_VIDEO, SITE } from '../lib/links';
@@ -18,6 +20,7 @@ import { USE_NOTE } from './ThreadSetup';
 import { Toggle } from './ui';
 import { NewModelNote } from './NewModel';
 import { cash } from '../lib/screen';
+import { useShell } from '../lib/shell';
 
 // The home screen's top right: Usage (how much each request carries, as a slider over the token presets, and what
 // the app saved) and Help. Both open a small panel portaled to body (no-drag), closed by Escape or a click outside.
@@ -36,6 +39,8 @@ function Pop({ anchor, onClose, width, children }: { anchor: HTMLElement; onClos
   useEffect(() => {
     // Esc closes this panel and nothing else: not the settings page under it, and not a running turn in a thread.
     const key = (e: KeyboardEvent): void => {
+      // Pressed on something else, as a click there: its own panel would open over this one.
+      if ((e.key === 'Enter' || e.key === ' ') && !ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) return onClose();
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -73,12 +78,12 @@ function UsagePanel({ onClose, thread }: { onClose: () => void; thread?: ThreadM
   const openSettings = useApp((s) => s.openSettings);
   const setShowActivity = useApp((s) => s.setShowActivity);
   const current = tokenPresetOf(settings);
+  const desk = deskChosen(settings, window.krypt.platform) !== 'off';
   const agent = useApp((s) => s.providers.find((p) => p.id === s.settings.defaultProvider && p.kind === 'acp')?.name);
   // The slider shows where the settings are; a custom mix sits between nothing until it is moved.
   const [at, setAt] = useState<number | null>(current ? ORDER.indexOf(current) : null);
   useEffect(() => setAt(current ? ORDER.indexOf(current) : null), [current]);
-  const [r, setR] = useState<UsageReport | null>(null);
-  useEffect(() => void window.krypt.usageReport(30).then(setR, () => undefined), []);
+  const [r] = useAsked('usage');
 
   const shown = at === null ? null : TOKEN_PRESETS.find((p) => p.id === ORDER[at])!;
   const pick = (i: number): void => {
@@ -154,7 +159,7 @@ function UsagePanel({ onClose, thread }: { onClose: () => void; thread?: ThreadM
           {shown?.cost && <p>Gives up: {shown.cost}</p>}
           {shown && (
             <p>
-              Starts each request at {PRESET_TOKENS[shown.id] / 1000}k tokens{shown.id === 'full' ? '' : `, ${presetSaving(shown.id)}% smaller`}. Applies when a thread next starts.
+              Starts each request at {presetStart(shown.id, desk) / 1000}k tokens{shown.id === 'full' ? '' : `, ${presetSaving(shown.id, desk)}% smaller`}. Applies when a thread next starts.
             </p>
           )}
           {agent && <p>Presets shape what the built-in engine sends (free, local and hosted models, Claude). {agent} brings its own tools and prompt.</p>}
@@ -270,17 +275,17 @@ function HelpPanel({ onClose, update }: { onClose: () => void; update: string | 
   );
 }
 
-/** Usage and Help, top right of the home screen. */
+/** Usage and Help, top right of the home screen, unless the person took them off it. */
 export function HomeTop() {
-  const mac = window.krypt.platform === 'darwin';
-  return <TopButtons className={cls('absolute top-3 z-20', mac ? 'right-4' : 'right-[150px]')} />;
+  const { topButtons } = useShell();
+  return topButtons ? <TopButtons className="absolute right-[max(1rem,var(--win-r,150px))] top-3 z-20" /> : null;
 }
 
 /**
  * Usage and Help: top right of the home screen, settings and other pages, and in a thread's header (compact: icons
  * only, when the header is short of room). A dot on Usage while a newer Claude model waits to be looked at.
  */
-export function TopButtons({ className, compact, thread }: { className?: string; compact?: boolean; /** In a thread: what Usage offers to tune is its model. */ thread?: ThreadMeta }) {
+export function TopButtons({ className, compact, thread, only }: { className?: string; compact?: boolean; /** One of the two: in a thread's header they can stand apart. */ only?: 'usage' | 'help'; /** In a thread: what Usage offers to tune is its model. */ thread?: ThreadMeta }) {
   const [open, setOpen] = useState<'usage' | 'help' | null>(null);
   const usageRef = useRef<HTMLButtonElement>(null);
   const helpRef = useRef<HTMLButtonElement>(null);
@@ -292,15 +297,15 @@ export function TopButtons({ className, compact, thread }: { className?: string;
     cls('relative glass-chip flex items-center gap-1.5 rounded-xl py-1.5 text-xs font-semibold transition', compact ? 'px-2' : 'px-3', on ? 'text-white' : 'text-white/75 hover:text-white');
   return (
     <div className={cls('no-drag flex shrink-0 items-center gap-2', className)}>
-      <button data-tour="top-usage" ref={usageRef} onClick={() => setOpen(open === 'usage' ? null : 'usage')} className={btn(open === 'usage')} title={news ? 'A newer model is out' : 'How much each request carries, and what the app saved'} aria-label="Usage">
+      {only !== 'help' && <button data-tour="top-usage" ref={usageRef} onPointerEnter={() => askAhead('usage', 'scan')} onClick={() => setOpen(open === 'usage' ? null : 'usage')} className={btn(open === 'usage')} title={news ? 'A newer model is out' : 'How much each request carries, and what the app saved'} aria-label="Usage">
         <Gauge className="h-3.5 w-3.5 text-krypt-purple" /> {!compact && 'Usage'}
         {!compact && !simple && <span className="font-normal text-white/45">{preset ? TOKEN_PRESETS.find((p) => p.id === preset)!.label.replace('Everything on', 'Everything') : 'Custom'}</span>}
-        {news && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-krypt-purple ring-2 ring-black/60" />}
-      </button>
-      <button data-tour="help" ref={helpRef} onClick={() => setOpen(open === 'help' ? null : 'help')} className={btn(open === 'help')} title={update ?? 'Help'} aria-label="Help">
+        {news && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-krypt-purple ring-2 ring-krypt-panel" />}
+      </button>}
+      {only !== 'usage' && <button data-tour="help" ref={helpRef} onClick={() => setOpen(open === 'help' ? null : 'help')} className={btn(open === 'help')} title={update ?? 'Help'} aria-label="Help">
         <HelpCircle className="h-3.5 w-3.5" /> {!compact && 'Help'}
-        {update && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-black/60" />}
-      </button>
+        {update && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-krypt-panel" />}
+      </button>}
       {open === 'usage' && usageRef.current && <Pop anchor={usageRef.current} width={360} onClose={() => setOpen(null)}><UsagePanel onClose={() => setOpen(null)} thread={thread} /></Pop>}
       {open === 'help' && helpRef.current && <Pop anchor={helpRef.current} width={370} onClose={() => setOpen(null)}><HelpPanel onClose={() => setOpen(null)} update={update} /></Pop>}
     </div>

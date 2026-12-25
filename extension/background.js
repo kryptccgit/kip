@@ -626,6 +626,13 @@ async function run(cmd, a) {
       const data = await chrome.tabs.captureVisibleTab(t.windowId, { format: 'jpeg', quality: 70 });
       return { tabId: t.id, title: t.title, url: t.url, jpeg: data.replace(/^data:image\/jpeg;base64,/, '') };
     }
+    // For the person watching in the app: never brings a tab to the front.
+    case 'peek': {
+      const t = await target(a.tabId);
+      if (!t.active) return {};
+      const data = await chrome.tabs.captureVisibleTab(t.windowId, { format: 'jpeg', quality: 60 });
+      return { title: t.title, jpeg: data.replace(/^data:image\/jpeg;base64,/, '') };
+    }
     default:
       throw new Error(`Unknown command ${cmd}`);
   }

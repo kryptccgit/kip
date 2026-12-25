@@ -5,7 +5,8 @@ import { useApp } from '../state/store';
 import { cls } from '../lib/format';
 import { MENU_HEAD, MENU_ITEM, PopMenu } from './PopMenu';
 import { Toggle } from './ui';
-import { ResizeHandle, roomRight, usePanelSize } from './Resize';
+import { ResizeHandle, usePanelSize } from './Resize';
+import { usePanel } from '../lib/shell';
 import { PanelHead } from './PanelHead';
 import { GlassSegmented } from './glass/GlassSegmented';
 
@@ -213,8 +214,9 @@ function ShareButton({ tid, url, btn }: { tid: string; url: string; btn: string 
   );
 }
 
-export function PreviewPanel({ meta, items, onClose, edge = true }: { meta: ThreadMeta; items: Item[]; onClose: () => void; /** The rightmost panel: its header leaves room for the window's buttons. */ edge?: boolean }) {
+export function PreviewPanel({ meta, items, onClose, edge = true }: { meta: ThreadMeta; items: Item[]; onClose: () => void; /** The outermost panel: its header leaves room for the window's buttons. */ edge?: boolean }) {
   const [width, setWidth, resetWidth] = usePanelSize('preview', Math.min(window.innerWidth * 0.42, 600));
+  const panel = usePanel(edge);
   const [url, setUrl] = useState(meta.preview ?? '');
   const [draft, setDraft] = useState(meta.preview ?? '');
   const [auto, setAuto] = useState(true);
@@ -384,10 +386,9 @@ export function PreviewPanel({ meta, items, onClose, edge = true }: { meta: Thre
 
   const btn = 'rounded-md p-1 text-white/50 transition hover:bg-white/10 hover:text-white disabled:opacity-30';
   return (
-    <div style={{ width }} className="glass-card relative z-10 flex h-full min-w-[min(300px,calc(100%-340px))] shrink flex-col overflow-hidden rounded-none border-y-0 border-r-0">
-      <ResizeHandle side="left" size={width} set={setWidth} reset={resetWidth} min={300} max={roomRight} label="Preview panel" />
+    <div style={{ width, ...panel.style }} className={cls('glass-card relative z-10 flex h-full min-w-[min(300px,calc(100%-340px))] shrink flex-col overflow-hidden rounded-none', panel.border)}>
+      <ResizeHandle side={panel.handle} size={width} set={setWidth} reset={resetWidth} min={300} max={panel.room} label="Preview panel" />
       <PanelHead
-        edge={edge}
         lead={
           <>
         <button className={btn} title="Back" onClick={() => view.current?.goBack()} disabled={!url}>
@@ -475,7 +476,7 @@ export function PreviewPanel({ meta, items, onClose, edge = true }: { meta: Thre
           ))}
         </div>
       )}
-      <div className="relative min-h-0 flex-1 bg-white">
+      <div className="relative min-h-0 flex-1 bg-pure">
         {url ? (
           createElement('webview', { key: partition, ref: view, src: url, partition, style: { width: '100%', height: '100%', display: 'flex' } })
         ) : (

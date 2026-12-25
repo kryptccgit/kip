@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import { waits } from '../shared/turnend';
 import { KIP, type ThreadMeta } from '../shared/types';
 import * as bus from './bus';
 import * as git from './git';
+import * as runner from './runner';
 import * as store from './store';
 
 // Settling a thread: done with it. It leaves the sidebar's main list and its
@@ -39,8 +41,8 @@ export function init(d: Deps): void {
   deps = d;
   // A removal that was cut short when the app closed: pick it up again.
   for (const t of store.threads()) if (t.settledAt && t.worktree && fs.existsSync(t.worktree.path) && !timers.has(t.id)) timers.set(t.id, setTimeout(() => void removeFolder(t.id), 20_000));
-  setTimeout(autoSettle, 60_000).unref?.();
-  sweep = setInterval(autoSettle, 60 * 60_000);
+  setTimeout(() => void autoSettle(), 60_000).unref?.();
+  sweep = setInterval(() => void autoSettle(), 60 * 60_000);
   sweep.unref?.();
 }
 
@@ -113,6 +115,8 @@ export async function settle(tid: string): Promise<string> {
   if (!t) throw new Error('Thread not found.');
   if (t.projectId === KIP || t.side) throw new Error('Kip and side chats are not settled.');
   if (deps.isRunning(tid)) throw new Error('Stop the agent first.');
+  // It would carry on by itself at its limit's reset, with its folder gone. Whoever waits on it hears that it does not.
+  runner.cancelWait(tid, true, true);
   // Queued messages are the person's own words: they stay, paused, for Resume once the thread is back.
   emit(store.updateThread(tid, { settledAt: Date.now(), ...(t.queue?.length ? { queuePaused: true } : {}), pr: t.pr ? { ...t.pr, watch: false } : undefined }));
   if (!t.worktree || !fs.existsSync(t.worktree.path)) return 'Settled.';
@@ -153,14 +157,16 @@ export async function unsettle(tid: string): Promise<string> {
   return 'Back.';
 }
 
-/** Settle threads nobody touched for the set number of days. */
-function autoSettle(): void {
+/** Settle threads nobody touched for the set number of days. One at a time with a gap: each reads and writes a file, and a hundred in a row held the app up for seconds. */
+async function autoSettle(): Promise<void> {
   const days = store.settings().autoSettleDays;
   if (!days || days <= 0) return;
   const cutoff = Date.now() - days * 86_400_000;
-  for (const t of store.threads()) {
-    if (t.settledAt || t.pinned || t.side || t.projectId === KIP || t.updatedAt > cutoff) continue;
-    if (deps.isRunning(t.id) || deps.waiting(t.id) || t.queue?.length || t.pr?.watch || t.goal?.status === 'on') continue;
-    void settle(t.id).catch(() => undefined);
+  for (const { id } of [...store.threads()]) {
+    const t = store.thread(id);
+    if (!t || t.settledAt || t.pinned || t.side || t.projectId === KIP || t.updatedAt > cutoff) continue;
+    if (deps.isRunning(t.id) || deps.waiting(t.id) || waits(t) || t.queue?.length || t.pr?.watch || t.goal?.status === 'on') continue;
+    await settle(t.id).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 50));
   }
 }

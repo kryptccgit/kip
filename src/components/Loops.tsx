@@ -8,7 +8,7 @@ import { cls } from '../lib/format';
 // They show the idea, not a result: no figures in them. With reduced motion on, each one stands still at its last step.
 
 /** Which step a loop is on: every `ms`, round and round. `hold` keeps the last one up for that many extra steps. */
-function useStep(count: number, ms: number, hold = 3): number {
+export function useStep(count: number, ms: number, hold = 3): number {
   const [n, setN] = useState(0);
   const [still] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {

@@ -40,6 +40,10 @@ export interface FreeSource {
   shortIds?: boolean;
   /** Largest reply it allows. */
   maxOut?: number;
+  /** Its limits count for the account, not per model: one refusal rests every model there. */
+  wholeLimit?: true;
+  /** The time zone its day ends in, where that is not UTC. */
+  dayZone?: string;
   /** A tag its model list puts on models that can call tools. */
   toolTag?: string;
   /** Something about its free use that its own pages leave open. Shown on its card. */
@@ -85,6 +89,7 @@ export const FREE_SOURCES: FreeSource[] = [
     named: true,
     terms: 'Models ending in :free. 50 requests a day, 1,000 a day once the account has ever bought $10 of credit (free requests do not spend it).',
     privacy: 'Some free models log prompts; OpenRouter marks which in its privacy settings.',
+    wholeLimit: true,
     freeOnly: '/:free$/',
     suggest: '/flint|glm-5|muse-ember|nemotron-3\\.5-super|coder|qwen3|deepseek|kimi|gpt-oss|devstral/',
   },
@@ -105,6 +110,8 @@ export const FREE_SOURCES: FreeSource[] = [
     keyUrl: 'https://aistudio.google.com/apikey',
     terms: 'Flash-Lite and Gemma models free on an AI Studio key, with daily request limits per model. The bigger Flash models allow only about 20 requests a day.',
     privacy: 'On the free tier Google uses your prompts to improve its products, and people may read them. If billing is on for the key\'s project, Google charges for every request, and the app still counts it as free.',
+    // "RPD resets at midnight Pacific" (docs/free-model-sources.md).
+    dayZone: 'America/Los_Angeles',
     // The free tier's text models on Google's price page (docs/free-model-sources.md). The bigger ones are paid only.
     freeOnly: '/^gemini-(2\\.5-flash-lite|3\\.[15]-flash-lite|3-flash|3\\.[68]-flash|4-hydrogen)(-preview)?(-[\\d-]+)?$|^gemma-4/',
     suggest: '/^gemini-[\\d.]+-flash-lite$|^gemma-4/',
@@ -116,6 +123,7 @@ export const FREE_SOURCES: FreeSource[] = [
     keyUrl: 'https://app.requesty.ai',
     terms: 'The models it lists at no charge: 200 requests a day on an account that has not bought credit. No card.',
     privacy: 'Most of its free models are NVIDIA trial endpoints, which keep prompts 30 days and train on them. With credit on the account, a model that stops being free is billed until the list is next checked.',
+    wholeLimit: true,
     freePrice: true,
     suggest: '/nemotron-3\\.5|nemotron-3-ultra|gemma-4/',
   },
@@ -156,6 +164,7 @@ export const FREE_SOURCES: FreeSource[] = [
     keyUrl: 'https://tokenharbor.ai/dashboard',
     terms: 'Models ending in :free on its free plan: 60 requests a minute, inside an allowance that renews every 7 days. It does not publish the size of the allowance.',
     privacy: 'Its staff may read requests to free models.',
+    wholeLimit: true,
     freeOnly: '/:free$/',
     suggest: '/deepseek|mimo|glm|flint/',
   },
@@ -165,6 +174,7 @@ export const FREE_SOURCES: FreeSource[] = [
     baseUrl: 'https://api.orcarouter.ai/v1',
     keyUrl: 'https://orcarouter.ai',
     terms: 'Models ending in -free: 10 requests a minute and 50 a day on an account that has never paid.',
+    wholeLimit: true,
     freeOnly: '/-free$/',
     suggest: '/deepseek|glm|hy4/',
   },
@@ -256,6 +266,8 @@ export interface FreeSourceSetting {
   enabled: boolean;
   /** Model ids, in the order to try them. */
   models: string[];
+  /** The app keeps `models` itself: every free one that can do the work (freepick.ts autoPicks). Gone once the person changes the list. */
+  auto?: boolean;
   /** Free models the service listed last time it was checked. */
   available?: string[];
   /** Context window per model, when the service says. */
@@ -297,6 +309,8 @@ export interface FreeRouteView {
   served: number;
   failed: number;
   lastAt?: number;
+  /** Broken tool calls it wrote in the last half hour. */
+  badCalls?: number;
 }
 
 export interface FreeSourceView extends FreeSourceSetting {

@@ -1,10 +1,12 @@
+import type { FreeState } from '@shared/free';
+import { FreeKeys } from './FreeKeys';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Check, Download, FolderPlus, Loader2, Play, RefreshCw, Sparkles } from 'lucide-react';
 import { startsOnAuto } from '@shared/agentTiers';
 import { DEFAULT_CLAUDE, firstModel, KIP, type AiFound, type ClaudeAccount, type ProviderView } from '@shared/types';
 import { useApp } from '../state/store';
-import { Kip, type Mood } from '../kip/Kip';
+import { Head } from '../kip/Head';
 import { anyAi } from '../lib/begin';
 import { GUIDE_VIDEO } from '../lib/links';
 import { cls } from '../lib/format';
@@ -332,6 +334,9 @@ function ScanPage({ acct, recheck, adder, onScanning }: { acct: ClaudeAccount | 
       else n.add(id);
       return n;
     });
+  const [free, setFree] = useState<FreeState | null>(null);
+  const [keysOpen, setKeysOpen] = useState(false);
+  useEffect(() => void window.krypt.free.state().then(setFree), [rows]);
   const add = async (): Promise<boolean> => {
     if (!ticked.size) return true;
     setBusy(true);
@@ -369,6 +374,7 @@ function ScanPage({ acct, recheck, adder, onScanning }: { acct: ClaudeAccount | 
   // OpenCode's free models: offered on the Free models card, even when OpenCode was never here (the app downloads it).
   const oc = (rows ?? []).find((r) => r.id === 'opencode' && (r.ready || !!r.get));
   const freeRow = (rows ?? []).find((r) => r.id === 'free');
+  const kiloOn = !!free?.sources.find((v) => v.id === 'kilo')?.enabled;
   return (
     <>
       <Title kicker="Your AI" note="Kip looked for coding agents and model servers already on this computer. It only looked: nothing was started or sent. Next adds what is ticked; you can add more later in Settings.">
@@ -417,7 +423,7 @@ function ScanPage({ acct, recheck, adder, onScanning }: { acct: ClaudeAccount | 
                         <FreeOption
                           label="Kilo Gateway"
                           note="Nothing to install. About 200 requests an hour, shared by your network."
-                          on={!!freeRow?.on}
+                          on={!!freeRow?.on && kiloOn}
                           ticked={ticked.has('free')}
                           busy={busy}
                           onToggle={() => toggle('free')}
@@ -433,7 +439,24 @@ function ScanPage({ acct, recheck, adder, onScanning }: { acct: ClaudeAccount | 
                             onToggle={() => toggle('opencode')}
                           />
                         )}
-                        <div className="text-[11px] leading-relaxed text-white/35">Free models may log your prompts: keep private code out.</div>
+                        {free && !keysOpen && (
+                          <button onClick={(e) => (e.stopPropagation(), setKeysOpen(true))} disabled={busy} className="text-left text-xs text-violet-200 hover:underline">
+                            Want more? Add free keys from up to 11 other services, one at a time
+                          </button>
+                        )}
+                        {free && keysOpen && (
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <FreeKeys
+                              st={free}
+                              onState={setFree}
+                              onDone={() => {
+                                setKeysOpen(false);
+                                void window.krypt.aiScan().then(setRows);
+                              }}
+                            />
+                          </div>
+                        )}
+                        <div className="text-[11px] leading-relaxed text-white/35">Pick both and one takes over when the other runs out. Free models may log your prompts: keep private code out.</div>
                       </div>
                     )}
                   </div>
@@ -666,17 +689,11 @@ function PermissionsPage() {
   );
 }
 
-/** The last page: Kip himself, and one button. The folder and the tour are offered, never in the way. */
+/** The last page: Kip's head, as on the logo, and one button. The folder and the tour are offered, never in the way. */
 function BeginPage({ begin }: { begin: (tour: boolean) => void }) {
   const projects = useApp((s) => s.projects);
   const addProject = useApp((s) => s.addProject);
   const project = projects.filter((p) => !p.scratch && !p.scan).at(-1);
-  // He cheers as he lands, then stands easy and looks toward the mouse.
-  const [mood, setMood] = useState<Mood>('cheer');
-  useEffect(() => {
-    const t = setTimeout(() => setMood('idle'), 2600);
-    return () => clearTimeout(t);
-  }, []);
   // Smaller in a low window, so Begin is on screen without scrolling.
   const fit = (): number => Math.round(Math.max(80, Math.min(250, (window.innerHeight - 340) * 0.45)));
   const [size, setSize] = useState(fit);
@@ -689,10 +706,9 @@ function BeginPage({ begin }: { begin: (tour: boolean) => void }) {
   return (
     <div data-begin className="flex flex-col items-center text-center">
       <div className="relative">
-        <div className="absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-full bg-krypt-purple/25 blur-[90px] [animation-duration:4s]" />
-        <div className="absolute bottom-5 left-1/2 h-5 w-36 -translate-x-1/2 rounded-[50%] bg-krypt-purple/40 blur-md" />
+        <div className="absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 animate-glow rounded-full bg-krypt-purple/25 blur-[90px] [animation-duration:4s]" />
         <div className="relative animate-kip-land">
-          <Kip mood={mood} size={size} feet />
+          <Head size={size} className="animate-kip-float motion-reduce:animate-none" />
         </div>
       </div>
       <h1 className="mt-4 animate-rise text-5xl [@media(max-height:640px)]:mt-1 [@media(max-height:640px)]:text-4xl font-bold tracking-tight [animation-delay:350ms]">

@@ -90,6 +90,9 @@ export function RulesTab() {
         <Row label="Guard deletes on empty variables" hint="A recursive delete whose path becomes the root, your home folder or everything in the working folder when a variable is empty (rm -rf &quot;$DIR&quot;/* with DIR unset) is refused before it runs, and the agent is told how to write it safely. On Claude, free models and model servers.">
           <Toggle on={settings.wipeGuard !== false} onChange={(v) => void save({ wipeGuard: v })} />
         </Row>
+        <Row label="Guard files two AIs work on" hint="When two threads work in the same folder, an edit to a file the other one just changed is held once, and the AI reads the file again before it goes on. An AI that never asks before it edits is told after its turn, if it wrote over something. You get a line in both threads.">
+          <Toggle on={settings.fileGuard !== false} onChange={(v) => void save({ fileGuard: v })} />
+        </Row>
       </div>
 
       <Heading note="Nobody watches an automation run. Past these it pauses with a Keep going? card (you get a notification, and it shows in the island and on your phone). An automation can set its own.">Limits for automation runs</Heading>
@@ -103,7 +106,7 @@ export function RulesTab() {
         <Row label="Limit threads nobody typed into" hint="The limits above also apply to threads Kip, a teammate or the kip command started, and to turns PR Watch woke. Writing in the thread yourself lifts them.">
           <Toggle on={settings.unattendedLimits !== false} onChange={(v) => void save({ unattendedLimits: v })} />
         </Row>
-        <Row label="Hold unattended work when a model is out" hint="After a no-credit or limit-reached answer with no backup to move to, automations, Kip and teammates start nothing on that model until it resets (30 minutes when it doesn't say). Your own messages always go.">
+        <Row label="Hold unattended work when a model is out" hint="This only decides whether work that starts without you is held. On: automations, Kip and teammates start nothing on a model that is out, with no backup to use instead, until it resets (30 minutes when a limit has no known end, 6 hours without credit). Off: they try it anyway. Your own messages always go, and backups and waiting work the same either way.">
           <Toggle on={settings.breaker !== false} onChange={(v) => void save({ breaker: v })} />
         </Row>
         <Row label="Carry on when a limit resets" hint="A thread stopped by a usage limit that says when it resets picks the task up by itself then. A bar above the message box shows the wait and stops it.">

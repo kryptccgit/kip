@@ -57,7 +57,7 @@ export function LinkControls() {
     if (err) return toast('error', err);
     setAddress('');
     setCode('');
-    toast('ok', brainToo && mutual ? 'Linked. Now turn on Share Kip\'s Brain on the other computer too.' : 'Linked. Send it work from Computers on the left bar, or ask Kip.');
+    toast('ok', brainToo && mutual ? 'Linked. Now turn on Share Kip\'s Brain on the other computer too.' : 'Linked. Send it work from Computers on the bar, or ask Kip.');
   };
   const check = async (id: string): Promise<void> => {
     setNotes((n) => ({ ...n, [id]: 'Asking…' }));

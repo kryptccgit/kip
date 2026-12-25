@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronRight, FileText, FolderOpen, GraduationCap, History, Link2, Network, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
-import { findNotes, linksIn, resolve, resolver, showLinks, YOU, type BrainAsk, type BrainNote, type BrainOpen, type BrainView } from '@shared/brain';
+import { findNotes, linksIn, resolve, resolver, showLinks, YOU, type BrainAsk, type BrainNote, type BrainOpen } from '@shared/brain';
+import { useBrain } from '../lib/brainView';
 import { KIP } from '@shared/types';
 import { cls, timeAgo } from '../lib/format';
 import { useApp } from '../state/store';
+import { hold } from '../lib/hold';
 import { BrainMap } from './BrainMap';
 import { Lessons } from './BrainLessons';
 import { TopButtons } from './HomeTop';
@@ -21,17 +23,6 @@ const ago = (at: number): string => timeAgo(new Date(at).toISOString());
 const FACTS = '\u0000facts';
 const LESSONS = '\u0000lessons';
 
-/** What waits in the Brain, for the dot on the bar's icon and for the page. */
-export function useBrain(): { view: BrainView | null; again: () => void } {
-  const [view, setView] = useState<BrainView | null>(null);
-  const again = useCallback(() => void window.krypt.brain.view().then(setView), []);
-  useEffect(() => {
-    again();
-    return window.krypt.brain.onChange(again);
-  }, [again]);
-  return { view, again };
-}
-
 const FILL =
   'Fill my Brain. Look over my projects, my recent threads here, and my past sessions with every coding agent on this computer (past_sessions with no words lists the newest of each). Then write up to eight notes: what would save the next thread the most digging. How each project is built and deployed, decisions and their reasons, traps and their fixes. One subject per note, short, linked to each other where it helps. Put them in without asking me, then tell me which you added and which agents they came from.';
 
@@ -40,6 +31,7 @@ const FILL =
  * words must outlive that. `at` is the file's time when the writing began, so a save still notices a change made since.
  */
 const unsent = new Map<string, { text: string; at: number }>();
+hold(() => unsent.size > 0);
 const KEPT = 'Your changes to this note are kept until you close Kip. Open the Brain again to save them.';
 
 export function BrainPage() {
@@ -149,7 +141,7 @@ export function BrainPage() {
   return (
     <div className="relative flex h-full flex-col">
       <div className="drag h-10 shrink-0" />
-      <TopButtons className={cls('absolute top-1.5 z-20', window.krypt.platform === 'darwin' ? 'right-4' : 'right-[150px]')} />
+      <TopButtons className="absolute right-[max(1rem,var(--win-r,150px))] top-1.5 z-20" />
       <div className="flex shrink-0 flex-wrap items-center gap-3 px-6 pb-4">
         <h1 className="glass-title mr-1 text-2xl font-bold tracking-tight">Brain</h1>
         <div className="flex rounded-lg border border-white/10 bg-white/[0.03] p-0.5" role="tablist">
@@ -245,7 +237,7 @@ export function BrainPage() {
             // Over the whole window, for looking at it (and filming it): out of the page, so nothing of the page is on it.
             wide ? (
               createPortal(
-                <div className="fixed inset-0 z-[60] bg-[#050509]" data-brain-wide>
+                <div className="k-dark fixed inset-0 z-[60] bg-[#050509]" data-brain-wide>
                   <div className="drag absolute inset-x-0 top-0 z-[5] h-9" />
                   <BrainMap key="wide" wide notes={notes} projects={hubs} selected={open} onOpen={go} match={matched} onWide={setWide} />
                 </div>,

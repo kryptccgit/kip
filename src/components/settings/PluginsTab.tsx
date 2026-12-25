@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttributes } from 'react';
+import { GitHubCard } from '../GitHubCard';
 import * as speech from '../../lib/speak';
 import { keptIn } from '../../lib/kept';
 import { Check, Copy, Minus } from 'lucide-react';
+import { deskPatch, deskReach, deskSaved } from '@shared/desk';
 import { LABS_NOTE, OS_NAME, type PluginDef, type PluginOs, type PluginStatus, type PluginStep } from '@shared/plugins';
 import type { AndroidState, CodeIndexState, DbConnection, DbKind, GitlabState, KryptPayState, KryptBioState, InstrReport, MarketoState, Settings, SpeechModelState, SpeechTry, TrimState } from '@shared/types';
 import { PARAKEET_LANGS } from '../../lib/speechmodel';
@@ -19,7 +21,7 @@ const here = (): PluginOs => (window.krypt.platform === 'win32' || window.krypt.
 /** Where this computer is: the plugins page asks the same thing. */
 export const pluginOs = here;
 /** Whether a plugin's own setting has it on. */
-export const pluginOn = (settings: Settings, p: PluginDef): boolean => (p.setting === 'desktopTools' ? !!settings.desktopTools && settings.desktopTools !== 'off' : !!settings[p.setting]);
+export const pluginOn = (settings: Settings, p: PluginDef): boolean => (p.setting === 'github' ? useApp.getState().connectors.some((c) => c.id === 'github-linked' && c.enabled) : p.setting === 'desktopTools' ? deskReach(settings, window.krypt.platform) !== 'off' : !!settings[p.setting]);
 
 /** A plugin's state in a word: off, ready, or what is in the way. */
 /** The Labs mark: a plain tag, its meaning on hover and in words on the page it marks. */
@@ -35,25 +37,38 @@ export function PluginPill({ p, st }: { p: PluginDef; st?: PluginStatus }) {
   const on = useApp((s) => pluginOn(s.settings, p));
   const os = here();
   const route = p.routes[os];
-  return !route ? <Pill tone="off">Not on {OS_NAME[os]}</Pill> : route.elsewhere ? <Pill tone="off">Through a connector</Pill> : !on ? <Pill tone="off">Off</Pill> : !st ? null : st.ready ? <Pill tone="ok">Ready</Pill> : <Pill tone="warn">{p.id === 'kryptpay' || p.id === 'kryptbio' ? 'Needs a key' : 'Needs setup'}</Pill>;
+  return !route ? <Pill tone="off">Not on {OS_NAME[os]}</Pill> : route.elsewhere ? <Pill tone="off">Through a connector</Pill> : !on || !st ? null : st.ready ? <Pill tone="ok">Ready</Pill> : <Pill tone="warn">{p.id === 'kryptpay' || p.id === 'kryptbio' ? 'Needs a key' : 'Needs setup'}</Pill>;
 }
-/** The switch, where the plugin has one of its own on this system (Desktop control is switched by its reach, in its settings). */
+/** The switch, where the plugin has one of its own on this system. */
 export function PluginSwitch({ p, recheck }: { p: PluginDef; recheck: () => void }) {
   const on = useApp((s) => pluginOn(s.settings, p));
   const save = useApp((s) => s.saveSettings);
   const route = p.routes[here()];
-  if (!route || route.elsewhere || p.setting === 'desktopTools') return null;
-  return <Toggle on={on} onChange={(v) => void save({ [p.setting]: v }).then(recheck)} />;
+  if (!route || route.elsewhere) return null;
+  return <Toggle on={on} onChange={(v) => void (v ? turnOn(p) : p.setting === 'github' ? agentsOnGitHub(false) : save(p.setting === 'desktopTools' ? { desktopTools: 'off' } : { [p.setting]: false })).then(recheck)} />;
 }
 
-/** One plugin in full: what an agent gets, how to set it up here, what is still missing, and its settings. */
-export function PluginDetail({ p, st, recheck }: { p: PluginDef; st?: PluginStatus; recheck: () => void }) {
+/** Switch a plugin on, on a press of Turn it on. */
+const agentsOnGitHub = async (on: boolean): Promise<void> => {
+  const r = await window.krypt.github.agents(on);
+  if (!r.ok) useApp.getState().toast('error', r.error);
+};
+export const turnOn = (p: PluginDef): Promise<void> => p.setting === 'github' ? agentsOnGitHub(true) : Promise.resolve(useApp.getState().saveSettings(p.setting === 'desktopTools' ? deskPatch(useApp.getState().settings, 'act') : { [p.setting]: true })).then(() => undefined);
+
+/** A plugin's own settings. `setup`: shown inside its setup steps. */
+export function PluginControls({ p, recheck, setup = false }: { p: PluginDef; recheck: () => void; setup?: boolean }) {
   const on = useApp((s) => pluginOn(s.settings, p));
+  return p.id === 'kryptpay' ? <KryptPayControls on={on} recheck={recheck} /> : p.id === 'kryptbio' ? <KryptBioControls on={on} recheck={recheck} /> : p.id === 'github' ? <GitHubCard plain onChange={recheck} /> : p.id === 'gitlab' ? <GitlabControls recheck={recheck} /> : p.id === 'issues' ? <IssueControls recheck={recheck} /> : p.id === 'marketo' ? <MarketoControls on={on} /> : p.id === 'editor' ? <EditorControls on={on} /> : p.id === 'trim' ? <TrimControls on={on} /> : p.id === 'instr' ? <InstrControls /> : p.id === 'cachefit' ? <CacheFitControls on={on} /> : p.id === 'checks' || p.id === 'batch' || p.id === 'fresh' ? <PresetNote /> : p.id === 'small' ? <div className="text-white/45">No Token use preset sets this switch. It counts from the next new conversation, because changing the instructions of one already going would cost it its cache.</div> : p.id === 'android' ? <AndroidControls on={on} recheck={recheck} /> : p.id === 'iphone' ? <IphoneControls on={on} /> : p.id === 'ocr' ? <OcrControls on={on} /> : p.id === 'images' ? <ImageControls on={on} /> : p.id === 'share' ? <ShareControls on={on} /> : p.id === 'recording' ? <RecordingControls on={on} /> : p.id === 'docker' ? <DockerControls on={on} /> : p.id === 'databases' ? <DatabaseControls open={setup} /> : p.id === 'codesearch' ? <CodeSearchControls /> : p.id === 'voices' ? <VoiceControls /> : p.id === 'dictation' ? <DictationControls recheck={recheck} /> : p.id === 'link' ? <LinkControls /> : p.id === 'desktop' ? <DesktopControls /> : <div className="text-white/45">Nothing to set here. The switch at the top is all there is.</div>;
+}
+
+/** One plugin in full: what an agent gets, every step for every system, and what is on this computer. */
+export function PluginDetail({ p, st }: { p: PluginDef; st?: PluginStatus }) {
   const os = here();
   const route = p.routes[os];
   const [others, setOthers] = useState(false);
   return (
       <div className="space-y-3 text-xs leading-relaxed text-white/65">
+        <div>{p.blurb}</div>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-white/40">Works on</span>
           {OSES.map((o) => (
@@ -102,12 +117,6 @@ export function PluginDetail({ p, st, recheck }: { p: PluginDef; st?: PluginStat
               </div>
             )}
 
-            {!route.elsewhere && (
-              <div>
-                <div className="mb-1 font-semibold text-white/80">Settings</div>
-                {p.id === 'kryptpay' ? <KryptPayControls on={on} recheck={recheck} /> : p.id === 'kryptbio' ? <KryptBioControls on={on} recheck={recheck} /> : p.id === 'gitlab' ? <GitlabControls recheck={recheck} /> : p.id === 'issues' ? <IssueControls recheck={recheck} /> : p.id === 'marketo' ? <MarketoControls on={on} /> : p.id === 'editor' ? <EditorControls on={on} /> : p.id === 'trim' ? <TrimControls on={on} /> : p.id === 'instr' ? <InstrControls /> : p.id === 'cachefit' ? <CacheFitControls on={on} /> : p.id === 'checks' || p.id === 'batch' || p.id === 'fresh' ? <PresetNote /> : p.id === 'small' ? <div className="text-white/45">No Token use preset sets this switch. It counts from the next new conversation, because changing the instructions of one already going would cost it its cache.</div> : p.id === 'android' ? <AndroidControls on={on} recheck={recheck} /> : p.id === 'iphone' ? <IphoneControls on={on} /> : p.id === 'ocr' ? <OcrControls on={on} /> : p.id === 'images' ? <ImageControls on={on} /> : p.id === 'share' ? <ShareControls on={on} /> : p.id === 'recording' ? <RecordingControls on={on} /> : p.id === 'docker' ? <DockerControls on={on} /> : p.id === 'databases' ? <DatabaseControls /> : p.id === 'codesearch' ? <CodeSearchControls /> : p.id === 'voices' ? <VoiceControls /> : p.id === 'dictation' ? <DictationControls recheck={recheck} /> : p.id === 'link' ? <LinkControls /> : p.id === 'desktop' ? <DesktopControls /> : <div className="text-white/45">Nothing to set here. The switch at the top is all there is.</div>}
-              </div>
-            )}
           </>
         ) : (
           <div className="text-amber-200/80">Not available on {OS_NAME[os]}.</div>
@@ -503,7 +512,7 @@ function KryptPayControls({ on, recheck }: { on: boolean; recheck: () => void })
           type="password"
           autoComplete="off"
           className="input flex-1 py-1.5 text-xs"
-          placeholder={st?.hasKey ? 'A key is saved. Paste another to replace it.' : 'Secret key: kpsk_test_… or kpsk_live_…'}
+          placeholder={st?.hasKey ? 'A key is saved. Paste another to replace it.' : 'Secret key: kpsk_live_… or kpsk_test_…'}
           value={key}
           onChange={(e) => setKey(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && key.trim() && put(key)}
@@ -532,17 +541,20 @@ function KryptPayControls({ on, recheck }: { on: boolean; recheck: () => void })
         onChange={(v) => void save({ kryptPayChanges: v })}
         options={[
           { value: 'none', label: 'Look only' },
-          { value: 'ask', label: 'Ask before every change' },
-          { value: 'mode', label: 'Ask before the risky ones' },
+          { value: 'ask', label: 'Ask every time' },
+          { value: 'mode', label: 'Ask if risky' },
+          { value: 'full', label: 'Full access' },
         ]}
       />
       <div className="text-white/45">
         {(settings.kryptPayChanges ?? 'ask') === 'none'
           ? 'The agent reads your shop and changes nothing.'
-          : (settings.kryptPayChanges ?? 'ask') === 'ask'
+          : settings.kryptPayChanges === 'full'
+            ? "Krypt Pay adds no question of its own, not even for refunds, deletes or messages to buyers. Only the thread's access decides: in a thread on Full access nothing asks, and that money is real."
+            : (settings.kryptPayChanges ?? 'ask') === 'ask'
             ? 'Every change to your real shop shows an approval card first, even in a thread on Full access.'
             : 'Refunds, ending or pausing access, deletes, and anything that reaches a buyer (replies, invoices, broadcasts, gifts, promo codes) always ask. Other changes follow the thread\'s mode.'}{' '}
-        A test key is not held back: it follows the thread&apos;s mode. Other agents (Codex, Gemini CLI) only read with a live key.
+        A test key is not held back: it follows the thread&apos;s mode. {settings.kryptPayChanges === 'full' ? 'Every agent may change things.' : 'Agents with their own approvals (Codex, Gemini CLI) only read with a live key, unless you pick Full access.'}
       </div>
     </div>
   );
@@ -928,12 +940,12 @@ const WRITES: Array<{ value: DbConnection['writes']; label: string }> = [
 ];
 
 /** Databases: the list, each one's rule for changes, and a form to add one. The connection string goes in and never comes back. */
-function DatabaseControls() {
+function DatabaseControls({ open = false }: { open?: boolean }) {
   const settings = useApp((s) => s.settings);
   const projects = projectPicks(useApp((s) => s.projects), useApp((s) => s.threads));
   const save = useApp((s) => s.saveSettings);
   const list = settings.dbConnections ?? [];
-  const [form, setForm] = useState<{ id?: string; name: string; kind: DbKind; secret: string; projectId: string; writes: DbConnection['writes'] } | null>(null);
+  const [form, setForm] = useState<{ id?: string; name: string; kind: DbKind; secret: string; projectId: string; writes: DbConnection['writes'] } | null>(open && !list.length ? { name: '', kind: 'postgres', secret: '', projectId: '', writes: 'never' } : null);
   const [err, setErr] = useState('');
   const [tests, setTests] = useState<Record<string, { ok: boolean; note: string } | 'busy'>>({});
   const put = async (c: Partial<DbConnection> & { secret?: string }): Promise<boolean> => {
@@ -1002,7 +1014,7 @@ function DatabaseControls() {
             value={form.secret}
             onChange={(e) => setForm({ ...form, secret: e.target.value })}
           />
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={open ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
             <span className="text-white/55">For</span>
             <select className="input py-1 text-xs" value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}>
               <option value="">every project</option>
@@ -1041,7 +1053,7 @@ function DatabaseControls() {
           Add a database
         </button>
       )}
-      <div className="flex items-center gap-2 pt-1">
+      <div className={open ? 'hidden' : 'flex items-center gap-2 pt-1'}>
         <span className="font-semibold text-white/80">Rows per answer</span>
         <GlassSegmented
           size="xs"
@@ -1055,7 +1067,7 @@ function DatabaseControls() {
         />
       </div>
       <div className="text-white/45">
-        Reads run read-only and one statement at a time. &quot;Ask every time&quot; shows an approval card before each change, even in a thread on Full access. The same on every agent.
+        {open ? 'Agents can only read it. You can allow changes later, in Settings on this page.' : 'Reads run read-only and one statement at a time. "Ask every time" shows an approval card before each change, even in a thread on Full access. The same on every agent.'}
       </div>
     </div>
   );
@@ -1413,14 +1425,15 @@ function IphoneControls({ on }: { on: boolean }) {
 function DesktopControls() {
   const settings = useApp((s) => s.settings);
   const save = useApp((s) => s.saveSettings);
-  const reach = settings.desktopTools ?? 'off';
+  const reach = deskReach(settings, window.krypt.platform);
+  const saver = deskSaved(settings, window.krypt.platform);
   const windows = window.krypt.platform === 'win32';
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
         <GlassSegmented
           value={reach}
-          onChange={(v) => void save({ desktopTools: v })}
+          onChange={(v) => void save(deskPatch(settings, v))}
           options={[
             { value: 'off', label: 'Off' },
             { value: 'look', label: 'Look' },
@@ -1446,6 +1459,7 @@ function DesktopControls() {
           </label>
         )}
       </div>
+      {saver && <div className="text-white/70">Off because Token use is on Saver: it adds about 3k tokens to every request. Pick Look and act to have it on anyway.</div>}
       {reach !== 'off' && windows && (
         <label className="flex items-start gap-1.5 text-krypt-muted" title="The Desktop button then lists your open windows. The agent sees only the one you pick, and a click or key anywhere else is refused. Made for a remote desktop window, so the agent works on another computer instead of this one.">
           <input type="checkbox" className="mt-0.5" checked={!!settings.desktopOneWindow} onChange={(e) => void save({ desktopOneWindow: e.target.checked })} />

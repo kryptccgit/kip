@@ -1,8 +1,12 @@
+import type { LiveState } from '../shared/live';
 import { stepsIn, tell } from '../shared/hands';
 import path from 'node:path';
 import { KIP, type BoardThread, type DockThread, type PhoneThread, type FloatState, type IslandAsk, type IslandState, type IslandThread, type Item, type Task, type ThreadMeta } from '../shared/types';
-import { askWords, waitsFirst, WAITS_NOTE } from '../shared/plain';
+import { askWords, kipWaits, waitsFirst, WAITS_NOTE } from '../shared/plain';
+import { readable } from '../shared/shell';
+import { waits } from '../shared/turnend';
 import { unmark } from '../shared/unmark';
+import { freeWhy, whenText } from '../shared/when';
 import * as store from './store';
 import { HUBS } from './hubs';
 import * as databases from './databases';
@@ -37,7 +41,7 @@ export function toolLine(it: Extract<Item, { kind: 'tool' }>): string {
   if (at) return cut(`On your computer: ${at.map(tell).join('; ')}`, 90);
   if (it.title) return cut(it.title, 90);
   const n = it.name;
-  if (n === 'Bash' || n === 'PowerShell') return cut(`Running ${String(i.description || i.command || '')}`, 90);
+  if (n === 'Bash' || n === 'PowerShell') return cut(`Running ${String(i.description || '') || readable(i.command)}`, 90);
   if (n === 'Read') return `Reading ${base(i.file_path)}`;
   if (n === 'Edit' || n === 'MultiEdit' || n === 'Write' || n === 'NotebookEdit') return `Editing ${base(i.file_path ?? i.notebook_path)}`;
   if (n === 'Grep' || n === 'Glob') return cut(`Searching for ${String(i.pattern ?? '')}`, 90);
@@ -65,7 +69,21 @@ export interface ThreadState {
   line: string;
 }
 
+/** What a thread that hit a limit says while it waits to carry on by itself. Null: it does not wait. */
+function waitLine(t: ThreadMeta | undefined): string | null {
+  const w = t?.wait;
+  if (!t || !w || !waits(t)) return null;
+  const i = w.key?.indexOf('::') ?? -1;
+  const on = i < 0 ? t : { ...t, provider: w.key!.slice(0, i), model: w.key!.slice(i + 2), agent: undefined };
+  const none = w.free && freeWhy(w.why);
+  if (none) return `${none}, tries again ${whenText(w.until)}`;
+  return `Waiting for ${w.free ? 'a free model' : agentName(on).trim() || 'its limit'}, carries on ${whenText(w.until)}`;
+}
+
 const pending = (it: Item): boolean => (it.kind === 'approval' || it.kind === 'question' || it.kind === 'plan' || it.kind === 'signin' || it.kind === 'checkpoint' || it.kind === 'handover' || it.kind === 'secret') && it.status === 'pending';
+
+/** Whether a thread may be working or waiting for the person. False without reading its transcript from disk. */
+export const mayWork = (t: ThreadMeta, running: boolean): boolean => running || waits(t) || store.mayWait(t.id);
 
 export function stateOf(tid: string, running: boolean): ThreadState {
   const items = store.items(tid);
@@ -79,6 +97,8 @@ export function stateOf(tid: string, running: boolean): ThreadState {
     }
     return { status: 'working', line: 'Thinking…' };
   }
+  const waits = waitLine(store.thread(tid));
+  if (waits) return { status: 'working', line: waits };
   const last = [...items].reverse().find((i) => i.kind === 'result' || i.kind === 'user');
   if (last?.kind === 'result') {
     if (!last.ok) return { status: 'failed', line: cut(last.error || 'Stopped with an error', 90) };
@@ -92,22 +112,33 @@ export function stateOf(tid: string, running: boolean): ThreadState {
 export function agentName(t: ThreadMeta): string {
   const p = store.provider(t.provider ?? 'claude');
   if (!p) return t.model || 'Claude';
-  if (p.kind === 'acp') return p.name;
+  if (p.kind === 'acp') {
+    // The model it runs now: Auto moves an agent between its own.
+    const o = t.agent?.options.find((x) => x.category === 'model') ?? t.agent?.options.find((x) => x.id === 'model');
+    const v = o?.value || t.model;
+    return v && v !== 'default' ? `${p.name} ${o?.choices.find((c) => c.value === v)?.name ?? v}` : p.name;
+  }
   if (p.kind === 'claude') return t.model.replace(/^claude-/, '').replace(/-(\d)-(\d)$/, ' $1.$2').replace(/-(\d)$/, ' $1').replace(/^./, (c) => c.toUpperCase());
   return `${p.name} ${t.model}`;
 }
 
+/** The folder a thread works in. */
+export const folderOf = (t: ThreadMeta): string | undefined => t.worktree?.path ?? store.project(t.projectId)?.path;
 const projectName = (t: ThreadMeta): string => store.project(t.projectId)?.name ?? '';
 
-function askOf(t: ThreadMeta, it: Item, clean: (s: string) => string = cleaner ?? ((s) => s)): IslandAsk | null {
+export function askOf(t: ThreadMeta, it: Item, clean: (s: string) => string = cleaner ?? ((s) => s)): IslandAsk | null {
+  // Asked for every item of a thread, many times a second: the rest is only for the few that wait.
+  if ((it as { status?: string }).status !== 'pending') return null;
   // Kip's conversation is titled after its first message, which says nothing about who asks.
   const head = { tid: t.id, itemId: it.id, ...(t.projectId === KIP ? { thread: 'Kip', project: '' } : { thread: t.title, project: projectName(t) }) };
   if (it.kind === 'approval' && it.status === 'pending') {
     const input = it.input ?? {};
     const line = toolLine({ kind: 'tool', id: it.id, name: it.toolName, input, status: 'running' });
-    const ask = askWords({ tool: it.toolName, kind: it.toolKind, title: it.title, input }, line, store.automations(), clean);
+    const ask = askWords({ tool: it.toolName, kind: it.toolKind, title: it.title, input, cwd: folderOf(t) }, line, store.automations(), clean);
     const s = store.settings();
-    if (it.toolName === 'mcp__krypt__create_automation' && waitsFirst(String(input.mode ?? ''), s.defaultMode, s.kipMaxMode)) ask.detail = `${WAITS_NOTE}\n\n${ask.detail ?? ''}`.trim();
+    if (it.toolName === 'mcp__krypt__create_automation' && (input.mode ? waitsFirst(String(input.mode)) : kipWaits(s))) ask.detail = `${WAITS_NOTE}\n\n${ask.detail ?? ''}`.trim();
+    // What a yes loosens, where only the title and the details are shown.
+    if (it.toolName.startsWith('mcp__krypt__') && /freer than|more room/.test(it.reason ?? '')) ask.detail = `${it.reason}\n\n${ask.detail ?? ''}`.trim();
     return { ...head, kind: 'approval', ...ask, canAlways: it.canAlways, ...(it.always ? { always: clean(it.always.note) } : {}) };
   }
   if (it.kind === 'question' && it.status === 'pending') return { ...head, kind: 'question', title: cut(it.questions[0]?.question ?? 'It has a question', 140) };
@@ -120,17 +151,18 @@ function askOf(t: ThreadMeta, it: Item, clean: (s: string) => string = cleaner ?
   return null;
 }
 
+/** What waits on the person in one thread. */
+export const asksOf = (t: ThreadMeta, clean?: (s: string) => string): IslandAsk[] =>
+  store.mayWait(t.id) ? store.items(t.id).map((it) => askOf(t, it, clean)).filter((a): a is IslandAsk => !!a) : [];
+
 /** Everything waiting on the person, across threads (the phone page and Telegram). */
 export function allAsks(isRunning: (tid: string) => boolean, clean?: (s: string) => string): IslandAsk[] {
   const out: IslandAsk[] = [];
   const now = Date.now();
   for (const t of store.threads()) {
     if (!isRunning(t.id) && now - t.updatedAt > 24 * 3600_000) continue;
-    for (const it of store.items(t.id)) {
-      // clean: the command is cleaned before it is cut, so a key can't survive as a cut-off piece.
-      const a = askOf(t, it, clean);
-      if (a) out.push(a);
-    }
+    // clean: the command is cleaned before it is cut, so a key can't survive as a cut-off piece.
+    out.push(...asksOf(t, clean));
   }
   return out;
 }
@@ -159,11 +191,13 @@ export function board(isRunning: (tid: string) => boolean, days: number): BoardT
   for (const t of store.threads()) {
     if (t.projectId === KIP || t.side || t.settledAt) continue;
     const running = isRunning(t.id);
-    if (!running && t.updatedAt < since) continue;
+    const wait = !running && waits(t) ? t.wait : undefined;
+    if (!running && !wait && t.updatedAt < since) continue;
     const st = stateOf(t.id, running);
     if (st.status === 'idle') continue;
     const asks = st.status === 'needs' ? store.items(t.id).map((it) => askOf(t, it)).filter((a): a is IslandAsk => !!a) : [];
     const g = t.goal;
+    const from = t.crew ? store.thread(t.crew.lead)?.title : t.startedBy === 'kip' ? 'Kip' : t.startedBy === 'link' ? 'A linked computer' : undefined;
     out.push({
       id: t.id,
       title: t.title,
@@ -177,6 +211,8 @@ export function board(isRunning: (tid: string) => boolean, days: number): BoardT
       ask: asks[0],
       asks: asks.length,
       goal: g ? (g.status === 'on' ? `${g.tries}/${g.attempts}` : g.status === 'gaveUp' ? 'not met' : g.status) : undefined,
+      ...(wait ? { wait: { until: wait.until, why: wait.why } } : {}),
+      ...(from ? { from } : {}),
     });
   }
   return out.sort((a, b) => b.at - a.at).slice(0, 300);
@@ -185,6 +221,7 @@ export function board(isRunning: (tid: string) => boolean, days: number): BoardT
 const RECENT_MS = 15 * 60_000;
 /** A finished thread stays on the dock this long (pinned ones always). */
 const DOCK_DONE_MS = 30 * 60_000;
+const LIVE_DONE_MS = 5 * 60_000;
 
 /**
  * The dock's tiles: what waits on the person first, then what works, then pinned threads, then what just finished.
@@ -213,6 +250,22 @@ export function dock(isRunning: (tid: string) => boolean): { threads: DockThread
   const rank = (d: DockThread): number => (d.status === 'needs' ? 0 : d.status === 'working' ? 1 : d.pinned ? 2 : 3);
   out.sort((a, b) => rank(a) - rank(b) || b.at - a.at);
   return { threads: out.slice(0, 14), asks: asks.slice(0, 6) };
+}
+/** What the Live window shows: every thread at work or waiting, Kip and side chats too, and those that ended a moment ago. */
+export function live(isRunning: (tid: string) => boolean): LiveState['threads'] {
+  const now = Date.now();
+  const out: LiveState['threads'] = [];
+  for (const t of store.threads()) {
+    const running = isRunning(t.id);
+    if (!running && (now - t.updatedAt > LIVE_DONE_MS || t.settledAt)) continue;
+    const { status } = stateOf(t.id, running);
+    if (status === 'idle') continue;
+    const kip = t.projectId === KIP;
+    out.push({ id: t.id, title: kip ? 'Kip' : t.title, project: kip ? '' : projectName(t), agent: agentName(t), status, at: t.updatedAt, cwd: folderOf(t) });
+  }
+  const busy = (s: string): number => (s === 'working' || s === 'needs' ? 0 : 1);
+  // By name within the busy ones, so a tile keeps its place while they all work.
+  return out.sort((a, b) => busy(a.status) - busy(b.status) || (busy(a.status) ? b.at - a.at : a.id.localeCompare(b.id))).slice(0, 12);
 }
 /** The command center's search: threads by name or project, newest first. Names only, nothing is read from disk. */
 export function find(q: string): DockThread[] {

@@ -148,7 +148,7 @@ const GH = (): string => testEnv('KRYPT_GITHUB_API') || 'https://api.github.com'
 
 async function ghHeaders(): Promise<Record<string, string>> {
   const token = await githubToken();
-  if (!token) throw new Error('GitHub is not linked. Link it under Settings, Connectors.');
+  if (!token) throw new Error('GitHub is not linked. Link it in Plugins, GitHub.');
   return { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'krypt-agent', 'X-GitHub-Api-Version': '2022-11-28' };
 }
 
@@ -337,7 +337,7 @@ export function gitlabSet(v: { token?: string | null; host?: string | null; ownT
 /** For the Plugins page: whether each saved token is accepted, and by whom. */
 export async function gitlabCheck(): Promise<Array<{ label: string; ok: boolean; note?: string }>> {
   const sites = gitlabSites().filter((s) => secrets.get(tokenKey(s)));
-  if (!sites.length) return [{ label: 'A token', ok: false, note: 'Add a GitLab token under Settings below.' }];
+  if (!sites.length) return [{ label: 'A token', ok: false, note: 'Paste a GitLab token and press Save.' }];
   return Promise.all(
     sites.map(async (site) => {
       const label = site.replace(/^https:\/\//, '');

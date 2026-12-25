@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { cls } from '../lib/format';
 
 // Drag-to-resize for the sidebar, the side panels and the terminal. A size is kept per panel in the window's
-// localStorage; a double click on the edge puts it back. While dragging, a clear layer covers the page (portaled to
+// localStorage; a second press on the edge right after the first puts it back. While dragging, a clear layer covers the page (portaled to
 // body, no-drag) so a preview's webview or a terminal can't swallow the mouse.
 
 const KEY = (name: string): string => `agent.size.${name}`;
@@ -29,8 +29,9 @@ export function usePanelSize(name: string, initial: number): [number, (n: number
 }
 
 /**
- * The edge to drag. side: which edge of the panel it sits on (left for a panel on the right, right for the sidebar,
- * top for the terminal). min and max bound the size; max may be a function read at drag time (the window's width).
+ * The edge to drag. side: which edge of the panel it sits on (the one towards the thread: left for a panel on the right,
+ * right for one on the left or the sidebar, top for the terminal). min and max bound the size; max may be a function
+ * read at drag time (the window's width).
  */
 export function ResizeHandle({
   side,
@@ -51,8 +52,8 @@ export function ResizeHandle({
 }) {
   const [drag, setDrag] = useState(false);
   const start = useRef<{ at: number; size: number } | null>(null);
-  const live = useRef(size);
-  live.current = size;
+  /** When the edge was last pressed and let go without dragging. The layer below takes the click, so the browser's own double click never reaches the edge. */
+  const pressed = useRef(-Infinity);
 
   useEffect(() => {
     if (!drag) return;
@@ -60,6 +61,7 @@ export function ResizeHandle({
       const s = start.current;
       if (!s) return;
       const pos = side === 'top' ? e.clientY : e.clientX;
+      if (Math.abs(pos - s.at) > 3) pressed.current = -Infinity;
       const d = side === 'left' || side === 'top' ? s.at - pos : pos - s.at;
       const hi = typeof max === 'function' ? max() : max;
       set(Math.round(Math.max(min, Math.min(Math.max(min, hi), s.size + d))));
@@ -89,10 +91,17 @@ export function ResizeHandle({
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
-          start.current = { at: across ? e.clientY : e.clientX, size: live.current };
+          if (e.timeStamp - pressed.current < 400) {
+            pressed.current = -Infinity;
+            return reset();
+          }
+          pressed.current = e.timeStamp;
+          // From the size on screen: a panel whose kept size no longer fits is drawn smaller, and must follow at once.
+          const box = e.currentTarget.parentElement;
+          const drawn = (across ? box?.offsetHeight : box?.offsetWidth) || size;
+          start.current = { at: across ? e.clientY : e.clientX, size: Math.min(size, drawn) };
           setDrag(true);
         }}
-        onDoubleClick={reset}
         className={cls(
           'no-drag group absolute z-30',
           across ? 'inset-x-0 -top-1 h-2 cursor-row-resize' : 'inset-y-0 w-2 cursor-col-resize',
@@ -113,5 +122,5 @@ export function ResizeHandle({
   );
 }
 
-/** Room a panel on the right may take: the window less the sidebar and the thread column's 340 px. */
-export const roomRight = (): number => window.innerWidth - (Number(localStorage.getItem(KEY('sidebar'))) || 268) - 340;
+/** A panel's kept size, for what has to know it without drawing it (`usePanel` in lib/shell.ts). */
+export const savedSize = (name: string, unless: number): number => Number(localStorage.getItem(KEY(name))) || unless;

@@ -3,6 +3,7 @@ import { Check, Gauge, Share2 } from 'lucide-react';
 import { TOKEN_PRESETS } from '@shared/tokenPresets';
 import { outcome, runsOn, shown, tuneKey } from '@shared/tune';
 import type { ProviderView, ScanEstimate, ScanResult, ScanState, ThreadMeta } from '@shared/types';
+import { useAsked } from '../lib/asked';
 import { modelGroups, parsePick, type PickGroup } from '../lib/models';
 import { useApp } from '../state/store';
 import { TopDialog, TuneLoop } from './Loops';
@@ -45,11 +46,8 @@ const namesOf = (groups: PickGroup[]): Map<string, string> => new Map(groups.fla
 
 /** The scan as it stands, followed while it runs. */
 export function useScan(): ScanState | null {
-  const [state, setState] = useState<ScanState | null>(null);
-  useEffect(() => {
-    void window.krypt.scanState().then(setState, () => undefined);
-    return window.krypt.onScan(setState);
-  }, []);
+  const [state, setState] = useAsked('scan');
+  useEffect(() => window.krypt.onScan(setState), [setState]);
   return state;
 }
 

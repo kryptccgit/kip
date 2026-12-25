@@ -4,6 +4,7 @@ import {
 } from 'react';
 import { Glass, type GlassOptics } from '@samasante/liquid-glass';
 import { cls } from '../../lib/format';
+import { useLookNow } from '../../lib/look';
 import { GLASS_PRESETS, type GlassPreset } from './glassPresets';
 import { useLiveGlass } from './glassQuality';
 
@@ -79,10 +80,16 @@ export const GlassPanel = forwardRef<HTMLDivElement, GlassPanelProps>(function G
     return () => { ro.disconnect(); setRef(null); };
   }, [useLive, bendPx, spec.bendPx, setRef]);
 
-  const merged = useMemo(
-    () => ({ ...spec.optics, ...optics, strength }),
-    [spec, optics, strength],
-  );
+  // The person's own card blur (Settings, Appearance), as a share of the frost's 16 px. A lens and a button keep theirs:
+  // a blurred lens smears the label under it.
+  const blur = useLookNow((s) => s.look.blur);
+  // The library reads the corners when its class changes, not when a variable does: the class says which corners they are.
+  const corners = useLookNow((s) => `corners-${s.look.round ?? (s.look.tight ? 'tight' : 1)}`);
+  const merged = useMemo(() => {
+    const o = { ...spec.optics, ...optics, strength };
+    if (blur !== undefined && preset !== 'pill' && preset !== 'button') o.frost = Math.round((o.frost ?? 0) * blur) / 16;
+    return o;
+  }, [spec, optics, strength, blur, preset]);
 
   if (!useLive) {
     return (
@@ -100,7 +107,7 @@ export const GlassPanel = forwardRef<HTMLDivElement, GlassPanelProps>(function G
   return (
     <Glass
       optics={merged}
-      className={cls('glass-live', className)}
+      className={cls('glass-live', corners, className)}
       style={{ display, ...(tint ? { background: tint } : null), ...style }}
       {...rest}
     >

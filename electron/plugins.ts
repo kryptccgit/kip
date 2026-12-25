@@ -6,6 +6,7 @@ import path from 'node:path';
 import { systemPreferences } from 'electron';
 import { PLUGINS, type PluginCheck, type PluginOs, type PluginStatus } from '../shared/plugins';
 import * as android from './android';
+import * as packs from './packs';
 import * as ocr from './ocr';
 import * as imagegen from './imagegen';
 import * as share from './share';
@@ -15,6 +16,7 @@ import * as deskinput from './deskinput';
 import * as kryptpay from './kryptpay';
 import * as kryptbio from './kryptbio';
 import * as forge from './forge';
+import * as githubacct from './githubacct';
 import * as issues from './issues';
 import { HUBS } from './hubs';
 import * as databases from './databases';
@@ -23,6 +25,7 @@ import * as piper from './piper';
 import * as link from './link';
 import * as voice from './voice';
 import * as pane from './pane';
+import { deskReach } from '../shared/desk';
 import * as store from './store';
 import * as vphone from './vphone';
 
@@ -38,7 +41,7 @@ async function androidChecks(): Promise<PluginCheck[]> {
   if (acc) out.push({ label: 'Hardware acceleration', ok: acc.ok, note: acc.note });
   out.push({ label: 'A device to start', ok: st.avds.length > 0, note: st.avds.length ? st.avds.join(', ') : 'Make one in Android Studio, Device Manager.' });
   // macOS reports little free memory whatever is going on.
-  if (process.platform !== 'darwin') out.push({ label: 'Free memory', ok: !st.lowMemory, note: `${gb(os.freemem())} free of ${gb(os.totalmem())}. An emulator wants about 2 GB.` });
+  if (process.platform !== 'darwin') out.push({ label: 'Free memory', advisory: true, ok: !st.lowMemory, note: `${gb(os.freemem())} free of ${gb(os.totalmem())}. An emulator wants about 2 GB.` });
   return out;
 }
 
@@ -54,9 +57,9 @@ async function iphoneChecks(): Promise<PluginCheck[]> {
   if (process.platform === 'win32') {
     const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local');
     const app = fs.existsSync(path.join(local, 'Programs', 'vphone-windows'));
-    out.push({ label: 'vphone-windows', ok: app, note: app ? undefined : 'Not in its default folder (fine if you put it elsewhere).' });
+    out.push({ label: 'vphone-windows', advisory: true, ok: app, note: app ? undefined : 'Not in its default folder (fine if you put it elsewhere).' });
     const phone = fs.existsSync(path.join(local, 'vphone-windows', 'phone', 'Disk.img'));
-    out.push({ label: 'A phone made', ok: phone, note: phone ? undefined : 'None in the default phone folder (fine if yours is elsewhere).' });
+    out.push({ label: 'A phone made', advisory: true, ok: phone, note: phone ? undefined : 'None in the default phone folder (fine if yours is elsewhere).' });
     if (!phone) {
       // Advice only: the phone can be made on another drive.
       let free = -1;
@@ -66,7 +69,7 @@ async function iphoneChecks(): Promise<PluginCheck[]> {
       } catch {
         // no figure
       }
-      out.push({ label: 'Free disk for making one', ok: free < 0 || free >= 150 * 1024 ** 3, note: `${free < 0 ? '' : `${Math.round(free / 1024 ** 3)} GB free on this drive. `}Making a phone wants about 150 GB while it is made.` });
+      out.push({ label: 'Free disk for making one', advisory: true, ok: free < 0 || free >= 150 * 1024 ** 3, note: `${free < 0 ? '' : `${Math.round(free / 1024 ** 3)} GB free on this drive. `}Making a phone wants about 150 GB while it is made.` });
     }
   } else {
     const sock = vphone.socketPath() ?? '';
@@ -97,7 +100,7 @@ async function imageChecks(): Promise<PluginCheck[]> {
 async function ocrChecks(): Promise<PluginCheck[]> {
   const c = await ocr.check();
   const s = store.settings();
-  const used = [s.iphoneTools && 'iPhone', s.androidTools && 'Android', s.desktopTools && s.desktopTools !== 'off' && 'Desktop control'].filter(Boolean);
+  const used = [s.iphoneTools && 'iPhone', s.androidTools && 'Android', deskReach(s, process.platform) !== 'off' && 'Desktop control'].filter(Boolean);
   return [
     { label: 'Can read here', ok: c.ok, note: c.note },
     { label: 'A plugin to read for', ok: used.length > 0, note: used.length ? used.join(', ') : 'Turn on iPhone, Android or Desktop control: screen reading adds its tool to those.' },
@@ -121,23 +124,24 @@ async function desktopChecks(): Promise<PluginCheck[]> {
   return [
     { label: 'Screenshots', ok: sees, note: sees ? undefined : 'Allow Kip Agent under System Settings, Privacy and Security, Screen Recording.' },
     // Not needed when agents may only look.
-    { label: 'Mouse and keyboard', ok: !no, note: no ?? undefined, advisory: store.settings().desktopTools === 'look' },
+    { label: 'Mouse and keyboard', ok: !no, note: no ?? undefined, advisory: deskReach(store.settings(), process.platform) === 'look' },
   ];
 }
 
 /** What each plugin still needs here. Asked when the tab opens or on Check again, never on a timer. */
 export async function status(): Promise<PluginStatus[]> {
   const os_ = here();
+  await packs.freshPath();
   const all = await Promise.all(
     PLUGINS.map(async (p): Promise<PluginStatus> => {
       let checks: PluginCheck[] = [];
       try {
-        checks = p.id === 'kryptpay' ? await kryptpay.check() : p.id === 'kryptbio' ? kryptbio.check() : p.id === 'gitlab' ? await forge.gitlabCheck() : p.id === 'issues' ? await issues.check() : p.id === 'marketo' ? HUBS[0].check() : p.id === 'editor' ? HUBS[1].check() : p.id === 'databases' ? databases.check() : p.id === 'codesearch' ? await codesearch.check() : p.id === 'voices' ? piper.check() : p.id === 'android' ? await androidChecks() : p.id === 'iphone' ? await iphoneChecks() : p.id === 'ocr' ? await ocrChecks() : p.id === 'images' ? await imageChecks() : p.id === 'share' ? [{ label: 'cloudflared installed', ...(await share.check()) }] : p.id === 'recording' ? await recordingChecks() : p.id === 'docker' ? [{ label: 'Docker running', ...(await docker.check()) }] : p.id === 'dictation' ? await voice.checkLocal() : p.id === 'link' ? linkChecks() : p.id === 'desktop' ? await desktopChecks() : [{ label: 'Built in', ok: true, note: 'Nothing to install.' }];
+        checks = p.id === 'kryptpay' ? await kryptpay.check() : p.id === 'kryptbio' ? kryptbio.check() : p.id === 'github' ? githubacct.check() : p.id === 'gitlab' ? await forge.gitlabCheck() : p.id === 'issues' ? await issues.check() : p.id === 'marketo' ? HUBS[0].check() : p.id === 'editor' ? HUBS[1].check() : p.id === 'databases' ? databases.check() : p.id === 'codesearch' ? await codesearch.check() : p.id === 'voices' ? piper.check() : p.id === 'android' ? await androidChecks() : p.id === 'iphone' ? await iphoneChecks() : p.id === 'ocr' ? await ocrChecks() : p.id === 'images' ? await imageChecks() : p.id === 'share' ? [{ label: 'cloudflared installed', ...(await share.check()) }] : p.id === 'recording' ? await recordingChecks() : p.id === 'docker' ? [{ label: 'Docker running', ...(await docker.check()) }] : p.id === 'dictation' ? await voice.checkLocal() : p.id === 'link' ? linkChecks() : p.id === 'desktop' ? await desktopChecks() : [{ label: 'Built in', ok: true, note: 'Nothing to install.' }];
       } catch (e) {
         checks = [{ label: 'Check', ok: false, note: (e as Error).message.slice(0, 200) }];
       }
       // What is merely advice (a folder that may be elsewhere, disk for later) does not hold "ready" back.
-      const hard = checks.filter((c) => !c.advisory && !/default|elsewhere|while it is made|Free memory/.test(`${c.label} ${c.note ?? ''}`));
+      const hard = checks.filter((c) => !c.advisory);
       return { id: p.id, os: os_, checks, ready: !!p.routes[os_] && hard.every((c) => c.ok) };
     }),
   );

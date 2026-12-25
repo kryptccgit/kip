@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Item, PastSession, ThreadMeta } from '../shared/types';
-import { isBookkeeping, startedHere } from '../shared/pasttalk';
+import { isBookkeeping, startedHere, type Said } from '../shared/pasttalk';
 import * as past from './pastagents';
 import * as secretguard from './secretguard';
 import * as store from './store';
@@ -41,6 +41,15 @@ export async function list(sdk: Sdk): Promise<PastSession[]> {
     }));
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Every one in a text, also right behind another hex letter. */
+const UUIDS = /(?=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))/gi;
+/** Whether a path has one of these ids in it. Nearly every id is a uuid: those are read out of the path and looked up. Each id against each path took seconds with thousands of both. */
+export function holdsOne(ids: Set<string>): (file: string) => boolean {
+  const odd = [...ids].filter((id) => !UUID.test(id));
+  return (file) => [...file.matchAll(UUIDS)].some((m) => ids.has(m[1])) || odd.some((id) => file.includes(id));
+}
+
 const LIST_MAX = 400;
 const LIST_MS = 8000;
 const keyOf = (f: past.PastFile): string => `${f.agent}|${f.sid ?? f.file}`;
@@ -61,7 +70,8 @@ export async function listAll(sdk: Sdk): Promise<PastSession[]> {
   const mine = new Set(store.threads().map((t) => t.broughtFrom).filter(Boolean));
   // The app's own threads: an agent keeps the session's id in the file's name, or in its folder's (Grok Build).
   const own = new Set(store.threads().map((t) => t.sessionId).filter((x): x is string => !!x && x.length >= 8));
-  const isOwn = (f: past.PastFile): boolean => (f.sid ? own.has(f.sid) : [...own].some((id) => f.file.includes(id)));
+  const inPath = holdsOne(own);
+  const isOwn = (f: past.PastFile): boolean => (f.sid ? own.has(f.sid) : inPath(f.file));
   const files = past.files().filter((f) => f.agent !== 'Antigravity' && !isOwn(f)).sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX);
   const folders = new Map<string, string>();
   const out: PastSession[] = [];
@@ -299,15 +309,25 @@ export async function recent(limit = 24): Promise<string> {
   return lines.length ? `${lines.join('\n')}\n\nOn this machine: ${tally(files)}. Search for words to read more of one.` : NONE;
 }
 
-/** Words across every agent's sessions on this machine, newest first. Ported from Kippy, for Claude Code alone then. */
-export async function search(query: string, limit = 8): Promise<string> {
+export interface Hit {
+  /** As listAll and bring name the session. */
+  id: string;
+  score: number;
+  role: string;
+  agent: string;
+  project: string;
+  date: string;
+  text: string;
+  mtime: number;
+}
+/** Words across every agent's sessions on this machine, best first, and a line on how much of it was read. `perSession`: one hit from each. */
+export async function find(query: string, limit = 8, perSession = false): Promise<{ hits: Hit[]; scope: string }> {
   const q = words(query);
-  if (!q.length) return 'Give some words to look for.';
+  if (!q.length) return { hits: [], scope: 'Give some words to look for.' };
   const n = Math.max(1, Math.min(30, limit));
   const started = Date.now();
   const files = await allFiles();
-  if (!files.length) return NONE;
-  type Hit = { score: number; role: string; agent: string; project: string; date: string; text: string; mtime: number };
+  if (!files.length) return { hits: [], scope: NONE };
   const hits: Hit[] = [];
   const read: past.PastFile[] = [];
   let bytes = 0;
@@ -346,7 +366,7 @@ export async function search(query: string, limit = 8): Promise<string> {
         total += c;
       }
       if (!distinct) continue;
-      hits.push({ score: distinct * 10 + Math.min(total, 10) + (s.role === 'user' ? 1 : 0), role: s.role, agent: f.agent, project: project || f.project, date: day(s.at ?? f.mtime), text: snippet(t, first), mtime: f.mtime });
+      hits.push({ id: idOf(f), score: distinct * 10 + Math.min(total, 10) + (s.role === 'user' ? 1 : 0), role: s.role, agent: f.agent, project: project || f.project, date: day(s.at ?? f.mtime), text: snippet(t, first), mtime: f.mtime });
       if (hits.length > 2000) {
         hits.sort((a, b) => b.score - a.score || b.mtime - a.mtime);
         hits.length = 500;
@@ -357,13 +377,41 @@ export async function search(query: string, limit = 8): Promise<string> {
   const seen = new Set<string>();
   const top: Hit[] = [];
   for (const h of hits) {
-    if (seen.has(h.text)) continue;
-    seen.add(h.text);
+    const k = perSession ? h.id : h.text;
+    if (seen.has(k)) continue;
+    seen.add(k);
     top.push(h);
     if (top.length >= n) break;
   }
   const secs = ((Date.now() - started) / 1000).toFixed(1);
   const scope = `Searched ${read.length} of ${files.length} sessions (${tally(read)}; ${secs} s)${stopped ? (stopped === 'time' ? '; stopped at the time limit, so older ones were not searched' : '; some big or older ones were skipped') : ''}.`;
-  if (!top.length) return `Nothing found for "${query}". ${scope}`;
-  return `${top.map((h, i) => `${i + 1}. [${h.agent}, ${h.project}] ${h.date} ${h.role}: ${secretguard.scrubText(h.text).text}`).join('\n\n')}\n\n${scope}`;
+  return { hits: top.map((h) => ({ ...h, text: secretguard.scrubText(h.text).text })), scope };
+}
+
+/** The same as text, for Kip. Ported from Kippy, for Claude Code alone then. */
+export async function search(query: string, limit = 8): Promise<string> {
+  const { hits, scope } = await find(query, limit);
+  if (!hits.length) return /^Searched/.test(scope) ? `Nothing found for "${query}". ${scope}` : scope;
+  return `${hits.map((h, i) => `${i + 1}. [${h.agent}, ${h.project}] ${h.date} ${h.role}: ${h.text}`).join('\n\n')}\n\n${scope}`;
+}
+
+/** Claude Code's go by the session's id, which is its file's name; the rest by agent and file. */
+const idOf = (f: past.PastFile): string => (f.agent === 'Claude Code' ? path.basename(f.file, '.jsonl') : keyOf(f));
+
+/** What was said in one session, oldest first, keys taken out: the last `most` messages of it. */
+export async function read(id: string, most = 400): Promise<{ agent: string; at: number; cwd: string; said: Said[]; more: boolean }> {
+  const f = (await allFiles()).find((x) => idOf(x) === id);
+  if (!f) throw new Error('That session is gone.');
+  let cwd = folderOf(f);
+  const all: Said[] = [];
+  let more = false;
+  for await (const s of past.talk(f, Date.now() + 15_000, (d) => (cwd ||= d))) {
+    const last = all[all.length - 1];
+    // The same words twice: Codex writes a message as an event and as an item.
+    if (last && last.role === s.role && last.text === s.text) continue;
+    all.push(s);
+    // The first message stays: it says what the work was.
+    if (all.length > most) more = !!all.splice(1, 1);
+  }
+  return { agent: f.agent, at: f.mtime, cwd, said: all.map((s) => ({ ...s, text: secretguard.scrubText(s.text).text })), more };
 }

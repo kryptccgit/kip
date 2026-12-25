@@ -1,7 +1,7 @@
 // An agent's access level, which Codex reports as its mode and as an option too (shared/agentmodes.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { modeRank, pairMode, savedMode } from '../shared/agentmodes';
+import { asksLine, modeRank, pairMode, savedMode } from '../shared/agentmodes';
 
 const modes = [
   { id: 'read-only', name: 'Read-only', description: 'Requires approval to edit files and run commands.' },
@@ -48,4 +48,14 @@ test('an agent with only the option, or only modes, keeps what it has', () => {
   assert.equal(savedMode(only), undefined);
   assert.equal(savedMode({ modes, mode: 'read-only', options: [] }), 'read-only');
   assert.equal(savedMode(undefined), undefined);
+});
+
+test('only an ask-first mode that is a read-only sandbox gets the line about asking', () => {
+  assert.match(asksLine({ id: 'read-only', name: 'Ask first', description: 'Requires approval to edit files and access the internet.' }) ?? '', /ask for approval/);
+  // A read-only mode that only plans, one that edits, one that asks nothing, and an agent's plain default.
+  assert.equal(asksLine({ id: 'read-only', name: 'Read-only', description: 'Reads and plans.' }), null);
+  assert.equal(asksLine({ id: 'workspace-write', name: 'Workspace access' }), null);
+  assert.equal(asksLine({ id: 'agent-full-access', name: 'Full access' }), null);
+  assert.equal(asksLine({ id: 'default', name: 'Default' }), null);
+  assert.equal(asksLine(undefined), null);
 });

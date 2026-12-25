@@ -27,6 +27,9 @@ function places(id: string): string[] {
         path.join(home, '.bun', 'bin', `opencode${exe}`),
         ...(win ? [path.join(LOCAL(), 'OpenCode', 'opencode-cli.exe'), path.join(LOCAL(), 'Programs', 'OpenCode', 'opencode-cli.exe')] : process.platform === 'darwin' ? ['/Applications/OpenCode.app/Contents/MacOS/opencode-cli'] : []),
       ];
+    case 'kilo':
+      // Its install script's folder, and bun's: a fork of OpenCode, laid out the same way.
+      return [path.join(home, '.kilo', 'bin', `kilo${exe}`), path.join(home, '.bun', 'bin', `kilo${exe}`)];
     default:
       return [];
   }
@@ -112,6 +115,8 @@ export function npmCaches(): string[] {
 }
 
 const seen = new Map<string, { at: number; file: string | null }>();
+/** PATH changed (something was installed): look again. */
+export const forgetPath = (): void => seen.clear();
 /** A program on PATH, looked up at most once a minute. */
 export function onPath(name: string): string | null {
   const last = seen.get(name);
@@ -121,3 +126,9 @@ export function onPath(name: string): string | null {
   seen.set(name, { at: Date.now(), file });
   return file;
 }
+
+/** Kilo, from its preset, the registry or a typed command. */
+export const isKilo = (p: { id: string; command?: string; args?: string[] }): boolean => p.id === 'kilo' || /(^|[\\/\s@])kilo(code)?(\.exe|\.cmd)?([\\/\s@]|$)/i.test([p.command ?? '', ...(p.args ?? [])].join(' '));
+
+/** Antigravity's CLI before 1.5.0 has no `acp` command and says so in its own words (its changelog, and a person's report of 2026-12-23). */
+export const tooOld = (id: string, command: string | undefined, said: string): boolean => id === 'antigravity' && command === 'agy' && /(unexpected|unknown|unrecognized) (argument|command|subcommand)[^\n]*\bacp\b/i.test(said);

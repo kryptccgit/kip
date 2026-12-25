@@ -208,6 +208,18 @@ export function quick(said: string): Quick | null {
   if (m) return { do: 'press', name: m[1].trim() };
   return null;
 }
+/**
+ * The person asks for something only Desktop control does: `app` is a name that still has to be an app they have (a coding
+ * request opens files and pull requests too), true is certain. Null for anything else.
+ */
+export function wantsComputer(said: string): { app: string } | true | null {
+  const s = said.trim();
+  if (/\b(computer[- ]use|desktop control|use my (computer|desktop|pc|mac|mouse))\b/i.test(s) && s.length < 400) return true;
+  const m = /^(?:(?:hey|ok|okay)\s+)?(?:kip[,:]?\s+)?(?:please\s+)?(?:can you\s+|could you\s+)?(?:please\s+)?(?:open|launch)\s+(?:up\s+)?(?:my\s+)?([^\n,.!?]{2,60})/i.exec(s);
+  if (!m) return null;
+  const first = m[1].split(/\s+(?:and|then|to|on|in|with|for|please|app)(?=\s|$)/i)[0].trim();
+  return first.length > 1 ? { app: first } : null;
+}
 /** The one entry a name means: the same name, or the only one that starts with it. Nothing when it could be two. */
 export function only<T>(list: T[], name: (x: T) => string, want: string): T | null {
   const w = want.trim().toLowerCase().replace(/^the\s+/, '');

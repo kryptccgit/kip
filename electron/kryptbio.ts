@@ -158,7 +158,7 @@ export async function setKey(raw: string | null): Promise<KryptBioState> {
 
 /** For the Plugins page. Looks only: nothing is sent from here. */
 export function check(): Array<{ label: string; ok: boolean; note?: string; advisory?: boolean }> {
-  if (!secrets.get(KEY)) return [{ label: 'A key', ok: false, note: 'Paste a Krypt Bio key under Settings below.' }];
+  if (!secrets.get(KEY)) return [{ label: 'A key', ok: false, note: 'Paste a Krypt Bio key and press Save.' }];
   if (!last) return [{ label: 'A key', ok: true, note: on() ? 'Saved. The first report goes out within a minute.' : 'Saved. Turn the plugin on to start reporting.' }];
   return [{ label: 'The last report', ok: last.ok, note: `${last.note} ${new Date(last.at).toLocaleTimeString()}` }];
 }

@@ -3,11 +3,12 @@ import { Loader2, X } from 'lucide-react';
 import type { Item, ThreadMeta } from '@shared/types';
 import { FRESH_AT, FRESH_AGAIN } from '@shared/tokenPresets';
 import { KIP } from '@shared/types';
+import { goesAlong } from '../lib/hold';
 import { useApp } from '../state/store';
 
 const NONE: Item[] = [];
 // Closed with the X: the size the thread had then. The line comes back once it has grown well past that.
-const closed = new Map<string, number>();
+const closed = goesAlong<number>('fresh-tip');
 
 const k = (n: number): string => `${Math.round(n / 1000)}k`;
 

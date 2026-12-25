@@ -34,6 +34,8 @@ const current = new Map<string, string>();
 const last = new Map<string, string>();
 /** How the running turn ended, once known (a result row, a stop, a failure). */
 const outcome = new Map<string, 'done' | 'failed' | 'stopped'>();
+/** Threads just forgotten, with nothing written for them since: forgetting one again need not read all of `events`. */
+const empty = new Set<string>();
 /** Threads whose next turn the app started (a message sent with `machine: true`). */
 const appNext = new Set<string>();
 /** The next turn of this thread was started by the app, not the person. */
@@ -131,6 +133,8 @@ export function close(): void {
   last.clear();
   outcome.clear();
   appNext.clear();
+  empty.clear();
+  book = null;
 }
 
 function tx(fn: () => void): void {
@@ -146,6 +150,7 @@ function tx(fn: () => void): void {
 }
 
 function event(tid: string | null, kind: string, turn: string | null, data: Record<string, unknown>, at = Date.now()): void {
+  if (tid) empty.delete(tid);
   q('insert into events(at, tid, kind, turn, data) values (?, ?, ?, ?, ?)').run(at, tid, kind, turn, JSON.stringify(data));
 }
 
@@ -208,6 +213,7 @@ export function moved(tid: string, provider: string, model: string): void {
     if (!id || !model || (t?.provider === provider && t.model === model)) return;
     tx(() => {
       event(tid, 'turn.model', id, { provider, model });
+      touched.add(id);
       q(MOVE).run(provider, model, id);
     });
   });
@@ -245,6 +251,14 @@ export function tool(tid: string, name: string, ok: boolean, files?: string[]): 
 // and names the model when the turn started without one (an agent names its model only once it answers).
 const USE = "update turns set input = input + ?, output = output + ?, cache_read = cache_read + ?, cache_write = cache_write + ?, cost = cost + ?, unpriced = max(unpriced, ?), model = coalesce(nullif(model, ''), nullif(?, '')) where id = ?";
 
+/** Files that changed while a command of this thread ran, another thread at work beside it (clash.ts). For `edits` alone. */
+export function changed(tid: string, files: string[]): void {
+  safe(() => {
+    const id = current.get(tid) ?? last.get(tid);
+    if (id && files.length) event(tid, 'files', id, { files: files.slice(0, 60) });
+  });
+}
+
 /** What a turn used, as usage.ts records it. Several rows per turn when it used several models. */
 export function used(tid: string, r: { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; unpriced?: boolean }): void {
   safe(() => {
@@ -253,6 +267,7 @@ export function used(tid: string, r: { model: string; input: number; output: num
     tx(() => {
       event(tid, 'use', id, r);
       q(USE).run(r.input, r.output, r.cacheRead, r.cacheWrite, r.cost, r.unpriced ? 1 : 0, r.model ?? '', id);
+      touched.add(id);
     });
   });
 }
@@ -284,13 +299,14 @@ export function cutEnds(tid: string): Set<string> {
 
 /**
  * The files these threads' tools edited since a time, by thread, in the order first seen. Only edits a tool call
- * names (Edit, Write, MultiEdit, NotebookEdit, an agent's diff): a file changed by a shell command is not here.
+ * names (Edit, Write, MultiEdit, NotebookEdit, an agent's diff), and what a command changed while another thread
+ * worked in the same folder (`changed`). What a command changed at any other time is not here.
  */
 export function edits(tids: string[], since: number): Map<string, string[]> {
   const out = new Map<string, string[]>();
   if (!db || !tids.length) return out;
   try {
-    const rows = db.prepare(`select tid, data from events where kind = 'tool' and at >= ? and tid in (${tids.map(() => '?').join(',')}) order by seq`).all(since, ...tids) as Array<{ tid: string; data: string }>;
+    const rows = db.prepare(`select tid, data from events where kind in ('tool', 'files') and at >= ? and tid in (${tids.map(() => '?').join(',')}) order by seq`).all(since, ...tids) as Array<{ tid: string; data: string }>;
     for (const r of rows) {
       const files = (JSON.parse(r.data || '{}') as { files?: unknown }).files;
       if (!Array.isArray(files)) continue;
@@ -357,23 +373,90 @@ export function checked(tid: string, turn: string, ok: boolean): void {
   safe(() => event(tid, 'check', turn, { ok }));
 }
 
-/** Finished turns that belong to a task, oldest first, with what they cost and how the checks went: all since a time, or one task's. */
-export function tasks(since: number, only?: string): TaskRow[] {
+type TaskEvent = { seq: number; k: string; id: string; d: string; e: number; at: number; p: string | null; m: string | null; c: number | null; u: number };
+const TASK_COLS = 'e.seq seq, e.kind k, e.turn id, e.data d, e.at e, t.started at, t.provider p, t.model m, t.cost c, t.unpriced u';
+
+/** Events of tasks and checks, in order, into one row a turn. */
+function taskRows(events: Iterable<{ id: string; check: boolean; ok: boolean; row: TaskRow }>): TaskRow[] {
+  const by = new Map<string, TaskRow>();
+  for (const e of events) {
+    if (!e.check) by.set(e.id, { ...e.row });
+    else {
+      const row = by.get(e.id);
+      if (row) row.ok = e.ok;
+    }
+  }
+  return [...by.values()];
+}
+
+/** One of those events. Null: a turn that names no task. */
+function taskEvent(r: TaskEvent): BookLine | null {
+  const d = JSON.parse(String(r.d || '{}')) as { task?: string; kind?: WorkKind; project?: string; ok?: boolean };
+  const check = r.k === 'check';
+  if (!check && !d.task) return null;
+  return { id: r.id, e: r.e, check, ok: !!d.ok, row: { task: d.task ?? '', kind: d.kind ?? 'other', project: d.project ?? '', at: Number(r.at), ...spent(r) } };
+}
+const spent = (r: Pick<TaskEvent, 'p' | 'm' | 'c' | 'u'>): Pick<TaskRow, 'key' | 'cost'> => ({ key: `${r.p ?? 'claude'}::${r.m ?? ''}`, cost: Number(r.u) ? null : Number(r.c ?? 0) });
+
+/**
+ * The book of tasks as read so far, kept because the cost guess asks for all of it at every pause in typing. Only what was
+ * written since is read again, and the turns in `touched`, whose cost or model changed. Dropped when anything is forgotten.
+ */
+interface BookLine {
+  id: string;
+  /** When the event was written: `since` goes by it. */
+  e: number;
+  check: boolean;
+  ok: boolean;
+  row: TaskRow;
+}
+let book: { since: number; seq: number; lines: BookLine[]; at: Map<string, BookLine[]> } | null = null;
+const touched = new Set<string>();
+
+function readBook(since: number): BookLine[] {
+  if (!book || since < book.since) book = { since, seq: 0, lines: [], at: new Map() };
+  const b = book;
+  if (touched.size) {
+    for (const id of touched) {
+      const lines = b.at.get(id);
+      const t = lines && (q('select provider p, model m, cost c, unpriced u from turns where id = ?').get(id) as Pick<TaskEvent, 'p' | 'm' | 'c' | 'u'> | undefined);
+      if (t) for (const l of lines) Object.assign(l.row, spent(t));
+    }
+    touched.clear();
+  }
+  // By kind and time for the first read (`events_kind`); from the last one on for the few that came since.
+  const more = b.seq
+    ? q(`select ${TASK_COLS} from events e cross join turns t on t.id = e.turn where e.seq > ? and +e.kind in ('task', 'check') order by e.seq`).all(b.seq)
+    : q(`select ${TASK_COLS} from events e join turns t on t.id = e.turn where e.kind in ('task', 'check') and e.at >= ? order by e.seq`).all(since);
+  for (const r of more as unknown as TaskEvent[]) {
+    b.seq = r.seq;
+    const l = taskEvent(r);
+    if (!l) continue;
+    b.lines.push(l);
+    b.at.get(l.id)?.push(l) ?? b.at.set(l.id, [l]);
+  }
+  return b.lines;
+}
+
+/** Finished turns that belong to a task, oldest first, with what they cost and how the checks went, since a time. */
+export function tasks(since: number): TaskRow[] {
   if (!db) return [];
   try {
-    const rows = q(`select e.kind k, e.turn id, e.data d, t.started at, t.provider p, t.model m, t.cost c, t.unpriced u from events e join turns t on t.id = e.turn
-      where e.kind in ('task', 'check') and e.at >= ? order by e.seq`).all(since) as Array<Record<string, unknown>>;
-    const by = new Map<string, TaskRow>();
-    for (const r of rows) {
-      const d = JSON.parse(String(r.d || '{}')) as { task?: string; kind?: WorkKind; project?: string; ok?: boolean };
-      const id = String(r.id);
-      if (r.k === 'check') {
-        const row = by.get(id);
-        if (row) row.ok = !!d.ok;
-      } else if (d.task && (!only || d.task === only))
-        by.set(id, { task: d.task, kind: d.kind ?? 'other', project: d.project ?? '', at: Number(r.at), key: `${r.p ?? 'claude'}::${r.m ?? ''}`, cost: Number(r.u) ? null : Number(r.c ?? 0) });
-    }
-    return [...by.values()];
+    const lines = readBook(since);
+    return taskRows(lines.filter((l) => l.e >= since));
+  } catch (e) {
+    book = null;
+    deps.log('warn', `journal: ${(e as Error).message}`);
+    return [];
+  }
+}
+
+/** The same for one task, from its thread's turns: a task never leaves its thread. */
+export function tasksIn(tid: string, task: string): TaskRow[] {
+  if (!db) return [];
+  try {
+    const rows = q(`select ${TASK_COLS} from turns t cross join events e indexed by events_turn on e.turn = t.id where t.tid = ? and e.kind in ('task', 'check') order by e.seq`).all(tid) as unknown as TaskEvent[];
+    return taskRows(rows.map(taskEvent).filter((l) => !!l && (l.check || l.row.task === task)) as BookLine[]);
   } catch (e) {
     deps.log('warn', `journal: ${(e as Error).message}`);
     return [];
@@ -481,18 +564,36 @@ export function summary(since: number): JournalSummary {
 
 /** Throw away a thread's turns (the thread was deleted). Its events stay, so a rebuild would bring them back: they go too. */
 export function forget(tid: string): void {
-  safe(() => tx(() => {
-    q('delete from turns where tid = ?').run(tid);
-    q('delete from events where tid = ?').run(tid);
-  }));
-  current.delete(tid);
-  last.delete(tid);
-  outcome.delete(tid);
+  forgetAll([tid]);
+}
+
+/** Several at once (a project removed): `events` has no index by thread, so each go reads all of it. */
+export function forgetAll(tids: string[]): void {
+  const has = tids.filter((t) => !empty.has(t));
+  if (has.length) {
+    const ids = JSON.stringify(has);
+    safe(() => {
+      let done = false;
+      tx(() => {
+        q('delete from turns where tid in (select value from json_each(?))').run(ids);
+        q('delete from events where tid in (select value from json_each(?))').run(ids);
+        done = true;
+      });
+      if (done) for (const t of has) empty.add(t);
+    });
+    book = null;
+  }
+  for (const tid of tids) {
+    current.delete(tid);
+    last.delete(tid);
+    outcome.delete(tid);
+  }
 }
 
 /** Build `turns` again from `events` alone: the projection is only ever a reading of the record. */
 export function rebuild(): number {
   if (!db) return 0;
+  book = null;
   let n = 0;
   tx(() => {
     q('delete from turns').run();

@@ -3,6 +3,7 @@ import { ArrowRightLeft, Play, Square, Users } from 'lucide-react';
 import type { CrewTask, ThreadMeta } from '@shared/types';
 import { useApp } from '../state/store';
 import { cls } from '../lib/format';
+import { dayTime, waitsUntil } from '../lib/waitText';
 
 // A thread's team, above its transcript: the teammates it handed work to,
 // each with its task's state and Stop, Resume and Reassign. A teammate's
@@ -62,6 +63,7 @@ function Member({ t }: { t: ThreadMeta }) {
   const toast = useApp((s) => s.toast);
   const [busy, setBusy] = useState(false);
   const c = t.crew!;
+  const until = waitsUntil(t.wait);
   const agent = providers.find((p) => p.id === (t.provider ?? 'claude'));
   const act = (fn: () => Promise<unknown>): void => {
     setBusy(true);
@@ -74,7 +76,7 @@ function Member({ t }: { t: ThreadMeta }) {
       <button onClick={() => void select(t.id)} className="min-w-0 flex-1 truncate text-left text-white/85 hover:text-white" title={c.task}>
         {t.title}
         <span className="ml-2 text-white/35">
-          {agent?.kind === 'acp' ? agent.name : t.model.replace(/^claude-/, '')} · {running ? 'working' : WORD[c.status]}
+          {agent?.kind === 'acp' ? agent.name : t.model.replace(/^claude-/, '')} · {running ? 'working' : until && until > Date.now() ? `waits until ${dayTime(until)}` : WORD[c.status]}
         </span>
       </button>
       {c.status === 'working' ? (

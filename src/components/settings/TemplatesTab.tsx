@@ -4,6 +4,7 @@ import { KIP_NAME } from '@shared/kipsay';
 import type { ParsedTemplate } from '@shared/templates';
 import { TEMPLATE_LIMITS } from '@shared/templates';
 import { useApp } from '../../state/store';
+import { hold } from '../../lib/hold';
 import { modelGroups } from '../../lib/models';
 import { BTN, BTN_DANGER, BTN_PRIMARY, Card, Heading } from './parts';
 
@@ -18,6 +19,7 @@ const BLANK: AgentTemplate = { id: '', name: '', instructions: '' };
 
 /** What is typed and not saved, by agent ('' is the new one): leaving the page must not throw it away. Gone when the app closes. */
 const drafts = new Map<string, AgentTemplate>();
+hold(() => drafts.size > 0);
 
 const setList = (list: AgentTemplate[]): void => useApp.setState((s) => ({ settings: { ...s.settings, templates: list } }));
 

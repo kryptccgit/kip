@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { cls } from '../lib/format';
 import { useApp } from '../state/store';
 import { GlassPanel } from './glass/GlassPanel';
+import { useLookNow } from '../lib/look';
 import { GlassSwitch } from './glass/GlassSwitch';
 import { GLASS_TINTS } from './glass/glassPresets';
 import { useLiveGlass } from './glass/glassQuality';
@@ -190,10 +191,11 @@ export function GhostButton({ onClick, disabled, children, className, destructiv
  */
 export function Toggle({ on, onChange, label, frost = false }: { on: boolean; onChange: (v: boolean) => void; label?: string; /** Always the CSS switch: for spots outside the live-glass budget. */ frost?: boolean }) {
   const live = useLiveGlass() && !frost;
+  const light = useLookNow((s) => s.light);
   return (
     <div onClick={() => onChange(!on)} className="inline-flex cursor-pointer select-none items-center gap-2 text-sm text-white/90">
       <span className="inline-flex shrink-0" onClick={(e) => e.stopPropagation()}>
-        {live ? <GlassSwitch checked={on} onCheckedChange={onChange} ariaLabel={label} width={38} height={21} /> : <FrostSwitch on={on} onChange={onChange} label={label} />}
+        {live ? <GlassSwitch scheme={light ? 'light' : 'dark'} checked={on} onCheckedChange={onChange} ariaLabel={label} width={38} height={21} /> : <FrostSwitch on={on} onChange={onChange} label={label} />}
       </span>
       {label}
     </div>
@@ -211,7 +213,7 @@ function FrostSwitch({ on, onChange, label }: { on: boolean; onChange: (v: boole
           on ? 'border-white/20 bg-krypt-gradient' : 'border-white/10 bg-white/[0.12]',
         )}
       />
-      <span className={cls('absolute left-[3px] h-[15px] w-[15px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-200 ease-out', on && 'translate-x-[17px]')} />
+      <span className={cls('absolute left-[3px] h-[15px] w-[15px] rounded-full bg-white shadow-[0_1px_3px_rgb(0_0_0/calc(0.35*var(--k-shade,1)))] transition-transform duration-200 ease-out', on && 'translate-x-[17px]')} />
     </label>
   );
 }
@@ -221,7 +223,7 @@ export function Stat({ label, value, sub, accent }: { label: string; value: Reac
   return (
     <GlassPanel preset="card" tint={GLASS_TINTS.card} className="min-w-0 rounded-2xl p-5">
       <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-krypt-muted">{label}</div>
-      <div className={cls('mt-2 truncate font-mono text-3xl font-semibold', accent ? 'text-krypt-gradient' : 'text-white [text-shadow:0_1px_12px_rgba(0,0,0,0.5)]')}>{value}</div>
+      <div className={cls('mt-2 truncate font-mono text-3xl font-semibold', accent ? 'text-krypt-gradient' : 'text-white [text-shadow:0_1px_12px_rgb(0_0_0/calc(0.5*var(--k-lit,1)))]')}>{value}</div>
       {sub && <div className="mt-1 truncate text-xs text-krypt-muted">{sub}</div>}
     </GlassPanel>
   );
@@ -249,13 +251,14 @@ export function Toasts() {
   const toasts = useApp((s) => s.toasts);
   const dismiss = useApp((s) => s.dismiss);
   return (
-    // Top right, under the header: at the bottom they covered Send and the commit buttons.
-    <div className="pointer-events-none fixed right-5 top-[72px] z-[100] flex w-[360px] flex-col gap-2">
+    // Top right, under the header: at the bottom they covered Send and the commit buttons. Beside a sidebar on the right (--side-r) and a home panel (--home-panel), lower while the header has two rows (--head-more).
+    <div className="pointer-events-none fixed right-[calc(1.25rem+var(--side-r,0px)+var(--home-panel,0px))] top-[calc(72px+var(--win-t,0px)+var(--head-more,0px))] z-[100] flex w-[360px] flex-col gap-2">
       {toasts.map((t) => (
         <div
           key={t.id}
+          data-guard
           className={cls(
-            'no-drag pointer-events-auto flex animate-pop-in items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_22px_44px_-18px_rgba(0,0,0,0.85)] backdrop-blur-md backdrop-saturate-150',
+            'no-drag pointer-events-auto flex animate-pop-in items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-[inset_0_1px_0_rgb(var(--k-ink)_/_0.08),0_22px_44px_-18px_rgb(0_0_0/calc(0.85*var(--k-shade,1)))] backdrop-blur-md backdrop-saturate-150',
             t.kind === 'ok' && 'border-emerald-400/30 bg-emerald-950/80 text-emerald-100',
             t.kind === 'warn' && 'border-amber-400/30 bg-amber-950/80 text-amber-100',
             t.kind === 'error' && 'border-rose-400/30 bg-rose-950/85 text-rose-100',

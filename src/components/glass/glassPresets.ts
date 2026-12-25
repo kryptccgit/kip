@@ -178,29 +178,25 @@ export const GLASS_PRESETS: Record<GlassPreset, PresetSpec> = {
 };
 
 /** The dark glass body every tinted surface sits on, so text keeps its
- *  contrast whatever is behind it. */
-const BODY = 'linear-gradient(160deg, rgba(20,20,24,0.82), rgba(11,11,14,0.88))';
+ *  contrast whatever is behind it. The colours and how solid they are follow the
+ *  person's look (src/lib/look.ts). */
+const BODY = 'linear-gradient(160deg, rgb(var(--k-card-1) / var(--k-body-a1)), rgb(var(--k-card-2) / var(--k-body-a2)))';
+/** Black under the glass, as a last layer of its own: only there over a bright backdrop of the person's (bgVars). */
+const UNDER = ' var(--k-under,)';
 
 /** Tints (the translucent colour IS the glass tint in material mode: an
  *  opaque one hides the refraction entirely). */
 export const GLASS_TINTS = {
-  chrome: 'linear-gradient(180deg, rgba(15,15,18,0.78), rgba(9,9,11,0.74))',
-  card: BODY,
-  button: 'linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.03))',
-  pill: 'linear-gradient(180deg, rgba(255,255,255,0.16), rgba(255,255,255,0.08))',
+  chrome: `linear-gradient(180deg, rgb(var(--k-chrome-1) / var(--k-chrome-a1)), rgb(var(--k-chrome-2) / var(--k-chrome-a2)))${UNDER}`,
+  card: `${BODY}${UNDER}`,
+  button: 'linear-gradient(180deg, rgb(var(--k-ink) / 0.10), rgb(var(--k-ink) / 0.03))',
+  pill: 'linear-gradient(180deg, rgb(var(--k-ink) / 0.16), rgb(var(--k-ink) / 0.08))',
   // Nearly solid: at 0.86 the page behind could be read through a dialog's text.
-  modal: 'linear-gradient(170deg, rgba(21,21,25,0.96), rgba(12,12,15,0.98))',
+  modal: 'linear-gradient(170deg, rgb(var(--k-modal-1) / 0.96), rgb(var(--k-modal-2) / 0.98))',
   // The Home hero: a faint white sheen over a dark body.
-  hero: 'linear-gradient(160deg, rgba(255,255,255,0.06), rgba(255,255,255,0.01) 60%), linear-gradient(160deg, rgba(16,16,20,0.66), rgba(10,10,13,0.74))',
+  hero: `linear-gradient(160deg, rgb(var(--k-ink) / 0.06), rgb(var(--k-ink) / 0.01) 60%), linear-gradient(160deg, rgb(var(--k-hero-1) / var(--k-hero-a1)), rgb(var(--k-hero-2) / var(--k-hero-a2)))${UNDER}`,
   // Autopilot on: a brighter sheen, card-dark underneath.
-  brand: `linear-gradient(160deg, rgba(255,255,255,0.07), rgba(255,255,255,0.01) 60%), ${BODY}`,
-  warn: `linear-gradient(160deg, rgba(245,158,11,0.13), rgba(245,158,11,0.02) 60%), ${BODY}`,
-  good: `linear-gradient(160deg, rgba(16,185,129,0.09), rgba(16,185,129,0.01) 60%), ${BODY}`,
-} as const;
-
-/** Coloured hairline for a tinted glass surface (box-shadow). */
-export const GLASS_RINGS = {
-  brand: 'inset 0 0 0 1px rgba(255,255,255,0.2), var(--glass-shadow)',
-  warn: 'inset 0 0 0 1px rgba(251,191,36,0.3), var(--glass-shadow)',
-  good: 'inset 0 0 0 1px rgba(52,211,153,0.2), var(--glass-shadow)',
+  brand: `linear-gradient(160deg, rgb(var(--k-ink) / 0.07), rgb(var(--k-ink) / 0.01) 60%), ${BODY}${UNDER}`,
+  warn: `linear-gradient(160deg, rgba(245,158,11,0.13), rgba(245,158,11,0.02) 60%), ${BODY}${UNDER}`,
+  good: `linear-gradient(160deg, rgba(16,185,129,0.09), rgba(16,185,129,0.01) 60%), ${BODY}${UNDER}`,
 } as const;

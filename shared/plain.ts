@@ -1,7 +1,9 @@
 // An approval in plain words: what a tool was asked to do and everything it was given, without JSON. Pure, used by the
 // window and by main (the island, the phone page, the bots).
 
+import { settingFields } from './kipset';
 import { stepsIn, tell } from './hands';
+import { readable } from './shell';
 import type { Automation, Schedule } from './types';
 
 /** A name from code as a person would write it: "start_thread" is "Start thread". */
@@ -61,6 +63,9 @@ function times(s: Schedule): string {
 
 /** An automation held to one of these stops at its first edit or command when nobody is there. */
 export const waitsFirst = (...modes: Array<string | undefined>): boolean => modes.some((m) => m === 'default' || m === 'plan');
+
+/** The same for an automation Kip makes with no mode named: the person's default holds, unless they gave Kip's threads Full access. */
+export const kipWaits = (s: { defaultMode: string; kipMaxMode?: string }): boolean => s.kipMaxMode !== 'bypassPermissions' && waitsFirst(s.defaultMode, s.kipMaxMode);
 export const WAITS_NOTE = 'It will stop and wait for you before it changes a file or runs a command. You can change that later in Automations.';
 
 /** The most of a command an approval carries to the island, the phone and the bots. */
@@ -83,7 +88,7 @@ const quoted = (s: string): string => `"${s.length > 80 ? `${s.slice(0, 79)}…`
  * An approval away from its thread. `line` is what the tool is called when nothing better is known, `automations` the
  * list an automation is named from. The title reads after "Wants to:".
  */
-export function askWords(a: { tool: string; kind?: string; title?: string; input: Record<string, unknown> }, line: string, automations: Array<Pick<Automation, 'id' | 'name' | 'schedule' | 'event' | 'hook'>> = [], clean: Clean = (s) => s): AskWords {
+export function askWords(a: { tool: string; kind?: string; title?: string; input: Record<string, unknown>; /** The thread's folder. */ cwd?: string }, line: string, automations: Array<Pick<Automation, 'id' | 'name' | 'schedule' | 'event' | 'hook'>> = [], clean: Clean = (s) => s): AskWords {
   const i = a.input;
   const mcp = a.tool.startsWith('mcp__');
   const fields = (of: Record<string, unknown> = i): string => plainFields(cleanFields(of, clean) as Record<string, unknown>).map(([k, v]) => `${k}: ${v}`).join('\n');
@@ -94,15 +99,16 @@ export function askWords(a: { tool: string; kind?: string; title?: string; input
     return { title: t.length > 140 ? `${t.slice(0, 139)}…` : t, ...(d ? { detail: d.slice(0, ASK_MAX) } : {}), ...(d.length > ASK_MAX ? { more: true } : {}) };
   };
   if (!mcp && (a.kind === 'execute' || /^(Bash|PowerShell)$/.test(a.tool))) {
-    const c = i.command ?? i.cmd;
-    const said = typeof c === 'string' ? c : Array.isArray(c) ? c.join(' ') : '';
-    return done('Run this command', clean(said || a.title || a.tool));
+    return done('Run this command', clean(readable(i.command ?? i.cmd, a.cwd) || a.title || a.tool));
   }
   const steps = stepsIn(i);
   if (steps) return done('Do this on your computer', steps.map((s, n) => `${n + 1}. ${tell(s)}${s.text && s.do !== 'select' ? `: ${s.text}` : ''}`).join('\n'));
+  if (a.tool === 'mcp__desktop__handover') return done('Let this thread use your computer', 'It can see your screen and work in your apps until it is done with them. It still asks before it presses Send, Delete, Pay or the like.');
   if (mcp) {
     const it = typeof i.automation === 'string' ? byName(automations, i.automation) : undefined;
     if (a.tool === 'mcp__krypt__create_automation') return done('Set up an automation', fields());
+    if (a.tool === 'mcp__krypt__change_settings') return done('Change settings', fields(settingFields(i)));
+    if (a.tool === 'mcp__krypt__change_look') return done('Change how the app looks', fields(lookFields(i)));
     if (it) {
       // By its name in place of a piece of its id, and with its times: two can share a name.
       const { automation: _id, ...rest } = i;
@@ -125,3 +131,27 @@ export function askWords(a: { tool: string; kind?: string; title?: string; input
   if (a.tool === 'WebFetch') return done('Read a web page', body);
   return done(a.title || line, body);
 }
+
+/** What Kip wants to change about the look, in words: his ask is nested settings, which nobody reads. */
+export function lookFields(i: Record<string, unknown>): Record<string, unknown> {
+  const words = (v: unknown): string =>
+    v === null ? 'none' : typeof v === 'boolean' ? (v ? 'on' : 'off') : Array.isArray(v) ? v.map(words).join(', ') : v && typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${k} ${words(x)}`).join(', ') : String(v);
+  const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+  const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.map(obj) : []);
+  const screens = list(i.screens).map((s) => {
+    const { add, change, take_off, ...rest } = s;
+    return [words(rest), add ? `add ${list(add).map((w) => String(w.type)).join(', ')}` : '', change ? `change ${list(change).length}` : '', Array.isArray(take_off) ? `take off ${take_off.length}` : ''].filter(Boolean).join('; ');
+  });
+  return {
+    ...(i.new_profile ? { new_profile: i.new_profile } : { profile: 'the one in use' }),
+    ...(i.from ? { starts_from: i.from } : {}),
+    ...Object.fromEntries(Object.entries(obj(i.look)).map(([k, v]) => [({ bg: 'backdrop', threadBg: 'backdrop of threads', barBg: 'backdrop of the sidebar', backdrop: 'tint' } as Record<string, string>)[k] ?? k, words(v)])),
+    ...Object.fromEntries(Object.entries(obj(i.layout)).map(([k, v]) => [k, words(v)])),
+    ...(i.pins ? { icons: words(i.pins) } : {}),
+    ...(screens.length ? { home_screens: screens.join(' | ') } : {}),
+    ...(typeof i.css === 'string' ? { css: `${i.css}\n(stays off until you switch it on)` } : {}),
+  };
+}
+
+/** A call of Kip's whose input is nested or by inner names, as an approval card shows it. Others: as they are. */
+export const askFields = (tool: string, input: Record<string, unknown>): Record<string, unknown> => (tool === 'mcp__krypt__change_look' ? lookFields(input) : tool === 'mcp__krypt__change_settings' ? settingFields(input) : input);

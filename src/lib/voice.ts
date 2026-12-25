@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { hold } from './hold';
 import { silenceWatch } from '../../shared/silence';
 
 // Dictation: record the microphone, turn it into 16 kHz mono 16-bit PCM
@@ -57,6 +58,7 @@ async function toPcm16k(blob: Blob): Promise<Uint8Array> {
 /** `keep`: when the box goes away while it listens, what was said is still turned into text. Without it the recording is thrown away. */
 export function useDictation(onText: (text: string) => void, onError: (message: string) => void, press = false, keep = false) {
   const [state, setState] = useState<VoiceState>('idle');
+  useEffect(() => (state === 'idle' ? undefined : hold(() => true)), [state]);
   const [ms, setMs] = useState(0);
   const rec = useRef<{ mr: MediaRecorder; stream: MediaStream; chunks: Blob[]; started: number; timer: number; cancelled: boolean; deaf?: (() => void) | null } | null>(null);
   const cb = useRef({ onText, onError, press });

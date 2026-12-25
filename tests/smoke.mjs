@@ -2,6 +2,7 @@
 // Run by .github/workflows/release.yml on Windows, macOS and Linux before a draft release is opened. No model is called.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,14 @@ const spots = {
 const image = at.endsWith('.AppImage');
 const exe = (image ? [at] : spots.map((s) => path.join(at, s))).find((f) => fs.existsSync(f));
 if (!exe) { console.error(image ? `No file ${at}` : `No app in ${at}: looked for ${spots.join(', ')}. There: ${fs.existsSync(at) ? fs.readdirSync(at).flatMap((d) => (/^mac/.test(d) ? fs.readdirSync(path.join(at, d)).map((x) => `${d}/${x}`) : [d])).join(', ') : 'nothing'}`); process.exit(1); }
+// Only the built app is packed. A system's own `files` list with nothing but exclusions means "everything else too" to
+// electron-builder: that once took in the whole project folder, old installers and notes included.
+if (!image) {
+  const { getRawHeader } = createRequire(import.meta.url)('@electron/asar');
+  const asar = path.join(path.dirname(exe), process.platform === 'darwin' ? '../Resources' : 'resources', 'app.asar');
+  const extra = Object.keys(getRawHeader(asar).header.files).filter((f) => !['dist', 'dist-electron', 'resources', 'node_modules', 'package.json'].includes(f));
+  if (extra.length) { console.error(`Packed by mistake: ${extra.join(', ')}. See "files" in package.json.`); process.exit(1); }
+}
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'krypt-smoke-'));
 // A free port each time: the release runs this twice in a row, and the first app may still be letting go of its own.
 const PORT = await new Promise((r, j) => {

@@ -1,9 +1,9 @@
 import { PLUGINS } from '@shared/plugins';
 import type { HubId } from '../components/hubNav';
+import { pages } from 'virtual:settings-labels';
 
 // What the settings search looks through: every row label and section heading of the settings pages, read from the
-// pages' own source text when the app is built, so a new row is found without anyone listing it here. Only labels
-// written as plain text are seen (label="..."), which is nearly all of them; a label built in code is not.
+// pages' own source when the app is built (scripts/settings-labels.ts), so a new row is found without anyone listing it.
 
 export interface SettingHit {
   tab: HubId;
@@ -12,8 +12,6 @@ export interface SettingHit {
   /** More words to match and show: the row's hint or the section's note. */
   more: string;
 }
-
-const RAW = import.meta.glob(['../components/settings/*.tsx', '../components/SettingsModal.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
 /** Which page a file's rows are on. */
 const PAGE: Record<string, HubId> = {
@@ -59,11 +57,9 @@ function build(): SettingHit[] {
     seen.add(`${tab}|${l}`);
     out.push({ tab, label: l, more: plain(more) });
   };
-  for (const [file, text] of Object.entries(RAW)) {
-    const tab = PAGE[file.replace(/^.*\//, '').replace(/\.tsx$/, '')];
-    if (!tab) continue;
-    for (const m of text.matchAll(/<Row\s+label="([^"]+)"(?:\s+hint="([^"]*)")?/g)) add(tab, m[1], m[2]);
-    for (const m of text.matchAll(/<Heading(?:\s+note="([^"]*)")?\s*>\s*([^<{]+?)\s*<\/Heading>/g)) add(tab, m[2], m[1]);
+  for (const [file, labels] of Object.entries(pages)) {
+    const tab = PAGE[file];
+    if (tab) for (const [label, more] of labels) add(tab, label, more);
   }
   for (const p of PLUGINS) add('plugins', p.name, p.blurb);
   return out;

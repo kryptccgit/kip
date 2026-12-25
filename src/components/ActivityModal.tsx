@@ -542,7 +542,7 @@ function Spark({ values }: { values: number[] }) {
   const last = pts[pts.length - 1];
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="mb-1 ml-auto h-[22px] w-[72px] shrink-0" aria-hidden>
-      <polyline points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+      <polyline points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke="rgb(var(--k-ink) / 0.28)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={last[0]} cy={last[1]} r={2.5} style={{ fill: 'rgb(var(--k-a2))' }} />
     </svg>
   );
@@ -620,8 +620,8 @@ function DayBars({ days, measure }: { days: UsageReport['days']; measure: 'cost'
         </defs>
         {ticks.map((v) => (
           <g key={v}>
-            <line x1={left} x2={W} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,0.07)" strokeWidth={1} />
-            <text x={left - 6} y={y(v) + 3} textAnchor="end" fontSize={10} fill="rgba(255,255,255,0.45)">
+            <line x1={left} x2={W} y1={y(v)} y2={y(v)} stroke="rgb(var(--k-ink) / 0.07)" strokeWidth={1} />
+            <text x={left - 6} y={y(v) + 3} textAnchor="end" fontSize={10} fill="rgb(var(--k-ink) / 0.45)">
               {fmt(v)}
             </text>
           </g>
@@ -637,7 +637,7 @@ function DayBars({ days, measure }: { days: UsageReport['days']; measure: 'cost'
           const gap = a > 0 && b > 0 && spentTop - savedTop > 3 ? 2 : 0;
           const marks = (
             <>
-              {a > 0 && <path d={col(x, spentTop, base, b <= 0 || gap === 0)} fill="rgba(255,255,255,0.3)" opacity={dim} />}
+              {a > 0 && <path d={col(x, spentTop, base, b <= 0 || gap === 0)} fill="rgb(var(--k-ink) / 0.3)" opacity={dim} />}
               {b > 0 && <path d={col(x, savedTop, (a > 0 ? spentTop : base) - gap, true)} fill="url(#k-saved)" opacity={dim} />}
             </>
           );
@@ -647,7 +647,7 @@ function DayBars({ days, measure }: { days: UsageReport['days']; measure: 'cost'
               <rect x={left + i * slot} y={0} width={slot} height={H - bottom} fill="transparent" />
               {marks}
               {i % every === 0 && (
-                <text x={left + i * slot + slot / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="rgba(255,255,255,0.4)">
+                <text x={left + i * slot + slot / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="rgb(var(--k-ink) / 0.4)">
                   {dayLabel(d.date)}
                 </text>
               )}

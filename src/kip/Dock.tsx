@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AppWindow, ChevronLeft, ChevronRight, EyeOff, PanelRight, Pin, PinOff } from 'lucide-react';
+import { AppWindow, ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, PanelRight, Pin, PinOff } from 'lucide-react';
 import type { DockState, DockThread } from '@shared/types';
 import { AskCard, DOT } from './Island';
 
@@ -31,8 +31,8 @@ function Tile({ t }: { t: DockThread }) {
       )}
     >
       {initials(t.title)}
-      <span className={cls('absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-black', DOCK_DOT[t.status])} />
-      {t.unread && t.status !== 'needs' && <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border-2 border-black bg-white" />}
+      <span className={cls('absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[rgb(var(--k-card-1))]', DOCK_DOT[t.status])} />
+      {t.unread && t.status !== 'needs' && <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border-2 border-[rgb(var(--k-card-1))] bg-white" />}
     </span>
   );
 }
@@ -48,7 +48,7 @@ function Row({ t, open }: { t: DockThread; open: boolean }) {
         className="flex w-full items-center gap-3 rounded-xl px-[10px] py-1 text-left transition hover:bg-white/[0.06]"
       >
         <Tile t={t} />
-        <span className={cls('min-w-0 flex-1 transition-opacity duration-200', open ? 'opacity-100' : 'opacity-0')}>
+        <span className={cls('min-w-0 flex-1 transition-opacity duration-150', open ? 'opacity-100' : 'opacity-0')}>
           <span className="flex items-baseline gap-2">
             {t.pinned && <Pin className="h-2.5 w-2.5 shrink-0 self-center text-white/35" />}
             <span className="truncate text-[12.5px] font-semibold text-white">{t.title}</span>
@@ -126,7 +126,7 @@ export function Dock() {
       <div
         ref={box}
         className={cls(
-          'flex max-h-full flex-col overflow-hidden border border-white/10 bg-black text-white shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)] transition-[width,border-radius,opacity] duration-300',
+          'flex max-h-full flex-col overflow-hidden border border-white/10 bg-black text-white shadow-[0_18px_50px_-12px_rgb(0_0_0/calc(0.9*var(--k-shade,1)))] transition-[width,border-radius,opacity] duration-150',
           left ? 'rounded-r-2xl border-l-0' : 'rounded-l-2xl border-r-0',
           sliver && !tucked && 'border-0 opacity-0',
           tucked && !asks.length && !hover && 'opacity-0',
@@ -141,7 +141,7 @@ export function Dock() {
             title="Bring the dock back"
             onClick={() => void window.krypt.dock.tuck(false)}
             className={cls(
-              'flex h-12 cursor-pointer items-center justify-center transition-opacity duration-200',
+              'flex h-12 cursor-pointer items-center justify-center transition-opacity duration-150',
               asks.length ? 'text-amber-300 opacity-100' : hover ? 'text-white/80 opacity-100' : 'opacity-0',
             )}
           >
@@ -160,7 +160,7 @@ export function Dock() {
               >
                 <PanelRight className={cls('h-4 w-4', left && '-scale-x-100')} />
               </button>
-              <span className={cls('min-w-0 flex-1 transition-opacity duration-200', open ? 'opacity-100' : 'opacity-0')}>
+              <span className={cls('min-w-0 flex-1 transition-opacity duration-150', open ? 'opacity-100' : 'opacity-0')}>
                 <span className="block text-[12.5px] font-semibold">Threads</span>
                 <span className="block text-[10.5px] text-white/40">
                   {asks.length ? `${asks.length} waiting on you` : working ? `${working} working` : threads.length ? 'nothing running' : 'nothing here yet'}
@@ -179,7 +179,7 @@ export function Dock() {
                     }}
                     className="rounded-lg p-1.5 text-white/40 transition hover:bg-white/[0.06] hover:text-white"
                   >
-                    <EyeOff className="h-3.5 w-3.5" />
+                    {s?.side === 'left' ? <ArrowLeftToLine className="h-3.5 w-3.5" /> : <ArrowRightToLine className="h-3.5 w-3.5" />}
                   </button>
                 </>
               )}

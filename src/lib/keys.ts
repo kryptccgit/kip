@@ -13,8 +13,11 @@ export type KeyActionId =
   | 'settings'
   | 'board'
   | 'streamer'
+  | 'nextProfile'
+  | 'editHome'
   | 'changes'
   | 'preview'
+  | 'live'
   | 'terminal'
   | 'find'
   | 'recentThread'
@@ -38,6 +41,8 @@ export interface KeyAction {
   note?: string;
   /** The combination it ships with. */
   combo: string;
+  /** Added after people had picked keys of their own: it gives way to any of theirs on the same combination. */
+  yields?: boolean;
   /** Fires while a text field has the focus: a bare letter would get in the way of typing. */
   typing: boolean;
 }
@@ -48,12 +53,15 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'find', group: 'Anywhere', label: 'Find in thread', note: 'Search your messages and the agent’s text in the thread on screen.', combo: 'Ctrl+F', typing: true },
   { id: 'changes', group: 'Anywhere', label: 'Changes panel', combo: 'Ctrl+D', typing: true },
   { id: 'preview', group: 'Anywhere', label: 'Preview panel', combo: 'Ctrl+P', typing: true },
+  { id: 'live', group: 'Anywhere', label: 'Live panel', note: 'What the AI is doing, as it happens.', combo: 'Ctrl+Alt+L', typing: true, yields: true },
   { id: 'terminal', group: 'Anywhere', label: 'Terminal', combo: 'Ctrl+`', typing: true },
   { id: 'settings', group: 'Anywhere', label: 'Settings', combo: 'Ctrl+,', typing: true },
   { id: 'recentThread', group: 'Anywhere', label: 'Previous thread', note: 'The thread you were on before. Hold Ctrl and press Tab again to go further back; let go to open it.', combo: 'Ctrl+Tab', typing: true },
   { id: 'recentThreadBack', group: 'Anywhere', label: 'Previous thread, the other way', combo: 'Ctrl+Shift+Tab', typing: true },
   { id: 'board', group: 'Anywhere', label: 'Board', note: 'Every thread by what it is doing: working, needs you, done, failed.', combo: 'Ctrl+B', typing: true },
   { id: 'streamer', group: 'Anywhere', label: 'Streamer mode', note: 'Hides your name, mail, addresses and keys in the whole app. Press it again to turn it off.', combo: 'Ctrl+Shift+H', typing: true },
+  { id: 'nextProfile', group: 'Anywhere', label: 'Next profile', note: 'Swaps to your next profile: look, home screens and layout.', combo: 'Ctrl+Alt+P', typing: true, yields: true },
+  { id: 'editHome', group: 'Anywhere', label: 'Edit home screen', note: 'Move, size, add and remove its widgets. Press it again when you are done.', combo: 'Ctrl+Alt+E', typing: true, yields: true },
   { id: 'send', group: 'Message box', label: 'Send', note: 'While the agent works: queue or steer, whichever Settings says.', combo: 'Enter', typing: true },
   { id: 'sendOther', group: 'Message box', label: 'Send the other way', note: 'While the agent works: steer instead of queue, or the reverse.', combo: 'Alt+Enter', typing: true },
   { id: 'stash', group: 'Message box', label: 'Stash the draft', note: 'Puts the draft aside and clears the box. With an empty box, the newest stashed draft comes back.', combo: 'Ctrl+S', typing: true },
@@ -77,6 +85,7 @@ export interface KeyPress {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
+  getModifierState?(key: string): boolean;
 }
 
 /** Keys that Shift or Alt turn into another character: read from where they sit on the keyboard instead. */
@@ -138,11 +147,13 @@ export function comboOf(e: KeyPress): string | null {
   return `${e.ctrlKey || e.metaKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${key}`;
 }
 
-/** The combination an action is on now: the person's, or the default. Empty for an unknown action. */
+/** The combination an action is on now: the person's, or the default. Empty for an unknown action, and for a default that gave way to the person's own. */
 export function bindingOf(action: string, overrides?: KeyOverrides): string {
   const mine = overrides?.[action];
   if (typeof mine === 'string' && mine) return mine;
-  return BY_ID.get(action)?.combo ?? '';
+  const a = BY_ID.get(action);
+  if (!a || (a.yields && Object.entries(overrides ?? {}).some(([id, combo]) => combo === a.combo && BY_ID.has(id)))) return '';
+  return a.combo;
 }
 
 /** The Keys tab is waiting for a combination: nothing else acts on the keyboard meanwhile. */
@@ -155,7 +166,15 @@ export function setCapturing(on: boolean): void {
 export function matchKey(e: KeyPress, action: KeyActionId, overrides?: KeyOverrides): boolean {
   if (capturing) return false;
   const want = bindingOf(action, overrides);
-  return !!want && comboOf(e) === want;
+  return !!want && comboOf(e) === want && !(want === BY_ID.get(action)?.combo && typesWithAltGr(e));
+}
+
+/**
+ * AltGr arrives as Ctrl and Alt, and on many keyboards it types: AltGr+E is a euro sign. Such a press is the letter, not
+ * a shortcut the app shipped on Ctrl+Alt. One the person picked themselves stays theirs.
+ */
+function typesWithAltGr(e: KeyPress): boolean {
+  return !!e.getModifierState?.('AltGraph') && e.key.length === 1 && e.key.toUpperCase() !== keyName(e);
 }
 
 /**
@@ -209,10 +228,10 @@ export function conflictsOf(action: KeyActionId, overrides?: KeyOverrides): stri
   return KEY_ACTIONS.filter((a) => a.id !== action && bindingOf(a.id, overrides) === mine).map((a) => a.label);
 }
 
-/** The overrides with one action set to a combination: a default is not stored. */
+/** The overrides with one action set to a combination: a default is not stored, unless it is taken from another action. */
 export function withBinding(overrides: KeyOverrides, action: KeyActionId, combo: string | null): Record<string, string> {
   const next: Record<string, string> = {};
   for (const [k, v] of Object.entries(overrides ?? {})) if (BY_ID.has(k) && k !== action && typeof v === 'string' && v) next[k] = v;
-  if (combo && combo !== BY_ID.get(action)?.combo) next[action] = combo;
+  if (combo && combo !== bindingOf(action, next)) next[action] = combo;
   return next;
 }

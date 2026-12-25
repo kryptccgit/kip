@@ -12,7 +12,6 @@ import { useApp } from '../state/store';
 import { DEFAULT_CLAUDE, MODES, type Automation, type PermissionMode, type ProviderView, type Settings } from '../../shared/types';
 import { OFF, parsePick, type PickGroup, type PickOption } from './models';
 
-export const isSimple = (s: Pick<Settings, 'experience'>): boolean => s.experience === 'simple';
 export const useSimple = (): boolean => useApp((s) => s.settings.experience === 'simple');
 
 /** The Claude models Simple offers, with what each is for. */
@@ -114,6 +113,7 @@ export { plainFields, words };
 /** What saying yes to an approval does, in a sentence anyone can follow. */
 export function plainAsk(tool: string, kind?: string): string {
   if (tool === 'mcp__desktop__do') return 'It wants to do these steps in an app on your computer, in the background. Your mouse and keyboard stay yours.';
+  if (tool === 'mcp__desktop__handover') return 'It wants to see your screen and use your apps for you.';
   if (tool.startsWith('mcp__desktop__')) return 'It wants to use your computer: this one step, with your mouse or keyboard.';
   // An agent's own tools have names of their own (often the whole command): what kind of step it is says it.
   if (kind && !tool.startsWith('mcp__')) {
@@ -138,6 +138,10 @@ export function plainAsk(tool: string, kind?: string): string {
   if (tool === 'mcp__krypt__set_automation') return 'It wants to turn an automation on or off. One that is off never starts by itself.';
   if (tool === 'mcp__krypt__update_automation') return 'It wants to change an automation you already have. The fields below are what changes; the rest stays.';
   if (tool === 'mcp__krypt__remove_automation') return 'It wants to delete this automation. It stops running and cannot be brought back.';
+  if (tool === 'mcp__krypt__change_look') return 'It wants to change how the app looks. You can undo it.';
+  if (tool === 'mcp__krypt__use_profile') return 'It wants to switch to another of your profiles. You can switch back at any time.';
+  if (tool === 'mcp__krypt__make_widget') return 'It wants to put a widget it wrote on your home screen. It cannot reach your files or the app, and you can undo it.';
+  if (tool === 'mcp__krypt__change_settings') return 'It wants to change settings of this app. You can undo it.';
   if (tool.startsWith('mcp__krypt__')) return `It wants to use Kip itself: ${words(tool.slice(12)).toLowerCase()}.`;
   if (tool.startsWith('mcp__')) return `It wants to use a tool from an add-on (${tool.split('__')[1] ?? 'a connector'}).`;
   return `It wants to use the ${tool} tool.`;
@@ -145,6 +149,7 @@ export function plainAsk(tool: string, kind?: string): string {
 export const ALLOW_DENY = 'Yes lets this one step run. No stops it.';
 /** The card's headline: the question itself, not the command. */
 export function askTitle(tool: string, kind?: string): string {
+  if (tool === 'mcp__desktop__handover') return 'Let it use your computer?';
   if (tool.startsWith('mcp__desktop__')) return 'Can it do this on your computer?';
   if (kind === 'execute' || /^(Bash|PowerShell)$/.test(tool)) return 'Can it run this command?';
   if (tool === 'Write' && !kind) return 'Can it save this file?';
@@ -154,6 +159,9 @@ export function askTitle(tool: string, kind?: string): string {
   if (tool === 'mcp__krypt__create_automation') return 'Can it set up this automation?';
   if (tool === 'mcp__krypt__update_automation') return 'Can it change this automation?';
   if (tool === 'mcp__krypt__remove_automation') return 'Can it delete this automation?';
+  if (tool === 'mcp__krypt__change_look') return 'Can it change how the app looks?';
+  if (tool === 'mcp__krypt__make_widget') return 'Can it add this widget?';
+  if (tool === 'mcp__krypt__change_settings') return 'Can it change these settings?';
   if (tool === 'Read') return 'Can it read this file?';
   if (/^(Glob|Grep)$/.test(tool)) return 'Can it look through these files?';
   return 'Can it do this?';

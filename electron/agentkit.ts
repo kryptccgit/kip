@@ -33,6 +33,8 @@ const USER: Array<[string, string]> = [
   ['Antigravity', '.gemini/antigravity-cli/skills'],
   ['Copilot', '.copilot/skills'],
   ['OpenCode', '.config/opencode/skills'],
+  ['Kilo', '.kilo/skills'],
+  ['Kilo', '.kilocode/skills'],
   ['Qwen Code', '.qwen/skills'],
   ['Grok Build', '.grok/skills'],
 ];
@@ -44,12 +46,14 @@ const PROJECT: Array<[string, string]> = [
   ['Antigravity', '.agent/skills'],
   ['Copilot', '.github/skills'],
   ['OpenCode', '.opencode/skills'],
+  ['Kilo', '.kilo/skills'],
+  ['Kilo', '.kilocode/skills'],
   ['Qwen Code', '.qwen/skills'],
   ['Grok Build', '.grok/skills'],
 ];
 const CLAUDE = 'Claude Code';
 /** The agent whose folders a provider loads by itself. Anything not here loads nothing of these that the app knows of. */
-const OWN: Record<string, string> = { codex: 'Codex', gemini: 'Gemini CLI', antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode', qwen: 'Qwen Code', grok: 'Grok Build' };
+const OWN: Record<string, string> = { codex: 'Codex', gemini: 'Gemini CLI', antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode', kilo: 'Kilo', qwen: 'Qwen Code', grok: 'Grok Build' };
 
 function inDir(dir: string, from: string, out: Map<string, Skill>): void {
   let names: string[];
@@ -166,6 +170,7 @@ const READS: Record<string, string[]> = {
   qwen: ['QWEN.md'],
   antigravity: ['GEMINI.md', 'AGENTS.md'],
   opencode: ['AGENTS.md', 'CLAUDE.md'],
+  kilo: ['AGENTS.md', 'CLAUDE.md'],
   copilot: ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.github/copilot-instructions.md'],
   grok: ['AGENTS.md', 'CLAUDE.md', '.cursor/rules', '.cursorrules'],
 };

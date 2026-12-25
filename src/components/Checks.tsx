@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, CircleAlert, Gauge, Loader2, Repeat2, TrendingUp, Undo2 } from 'lucide-react';
+import { Check, ChevronDown, CircleAlert, Gauge, Loader2, Files, Repeat2, TrendingUp, Undo2 } from 'lucide-react';
 import type { CostGuess, Did, ProjectChecks, ThreadMeta, Verified } from '@shared/types';
 import { cls } from '../lib/format';
 import { cash } from '../lib/screen';
@@ -122,7 +122,7 @@ export function SentBack({ text }: { text: string }) {
   );
 }
 
-const DID_ICON: Record<Did, typeof Check> = { up: TrendingUp, loop: Repeat2, cache: Gauge };
+const DID_ICON: Record<Did, typeof Check> = { up: TrendingUp, loop: Repeat2, cache: Gauge, clash: Files };
 /** Something the app did by itself, in one quiet line. */
 export function DidLine({ did, text }: { did: Did; text: string }) {
   const Icon = DID_ICON[did] ?? Check;

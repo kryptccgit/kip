@@ -6,7 +6,7 @@ type Meta = Pick<ThreadMeta, 'createdAt' | 'scan' | 'startedBy' | 'crew' | 'repi
 const notTheirs = (m: Meta): boolean => !!(m.scan || m.startedBy || m.crew || m.reping || m.reviewOf || m.unattended || (m.compare && m.compare.n > 1));
 
 /** Messages the person typed, by day, from the threads that are kept. A copied thread's are counted once, and an imported one's only from when it came here. */
-export function typedDays(threads: Array<{ meta: Meta; items: () => Item[] }>, day: (ms: number) => string): Record<string, number> {
+export function typedDays(threads: Array<{ meta: Meta; items: () => readonly Item[] }>, day: (ms: number) => string): Record<string, number> {
   const seen = new Set<string>();
   const out: Record<string, number> = {};
   for (const { meta, items } of threads) {

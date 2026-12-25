@@ -1,6 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { paced, slowLast, type Pace } from '../shared/freepick';
+import { autoPicks, hangRest, lifts, nextMidnight, oldPicks, paced, recentBad, resetIn, routeOrder, type Pace } from '../shared/freepick';
+import { badAnswer } from '../shared/toolcheck';
 import type { AddressInfo } from 'node:net';
 import { droppedLine, droppedPicks, FREE_AUTO, FREE_RULED_OUT, FREE_SOURCES, freeHost, freeKeyId, freeListed, regex, ruledOut, type FreeProposal, routeId, splitRoute, wantsSignature, type FreeRouteView, type FreeSource, type FreeSourceSetting, type FreeState } from '../shared/free';
 import * as store from './store';
@@ -30,6 +31,14 @@ interface Health {
   until: number;
   state: 'resting' | 'refused' | 'gone';
   note?: string;
+  /** When this rest began. */
+  restedAt?: number;
+  /** It rests because it could not be reached or did not work, not for a limit. */
+  fault?: 'net' | 'server';
+  /** Times in a row it hung. */
+  hangs?: number;
+  /** When it wrote a broken tool call. */
+  bad?: number[];
   served: number;
   failed: number;
   lastAt?: number;
@@ -39,7 +48,17 @@ interface Health {
   pace?: Pace;
 }
 const health = new Map<string, Health>();
+/** The model that answered last, for the window. */
 let last: string | undefined;
+/** The model each thread is on (`x-krypt-thread`), so one conversation stays with one and threads don't move each other. */
+const mine = new Map<string, string>();
+const MAX_MINE = 500;
+/** Per thread: why its last request got no answer, when no limit was the reason. */
+const noAnswer = new Map<string, string>();
+/** In words that fit "Free models is out (…)". Null: its free models are used up, or it got an answer. */
+export const whyNone = (tid: string): string | null => noAnswer.get(tid) ?? null;
+/** Requests in flight per service. */
+const inFlight = new Map<string, number>();
 
 const h = (id: string): Health => {
   let x = health.get(id);
@@ -199,9 +218,10 @@ export function routes(): Route[] {
   return out;
 }
 
-/** How many picked free models are not resting now: free rotation (freerotate.ts) moves a thread here only when one is. */
-export function awake(now = Date.now()): number {
-  return routes().filter((r) => !((health.get(r.id)?.until ?? 0) > now)).length;
+/** When the first picked free model may be asked again (past or 0: now), for free rotation (freerotate.ts). Null when none is picked, or each was refused or is gone. */
+export function nextAwake(now = Date.now()): number | null {
+  const all = routes().map((r) => health.get(r.id)).filter((x) => !x || x.until <= now || x.state === 'resting');
+  return all.length ? Math.min(...all.map((x) => x?.until ?? 0)) : null;
 }
 
 /** The free provider's model menu, kept in step with the routes. */
@@ -221,6 +241,8 @@ export function forgive(source?: string): void {
     if (!source || id.startsWith(`${source}/`)) {
       x.until = 0;
       x.tooBig = undefined;
+      x.hangs = undefined;
+      x.bad = undefined;
     }
   changed();
 }
@@ -229,6 +251,17 @@ export function forgive(source?: string): void {
  * For the sidebar's limit readout: a service whose free models are resting for a while (a day's allowance used up),
  * not the short waits between requests. `until` is when the first of them is back.
  */
+/** Each free service set up here, with how many of its picked models rest now, and until when. */
+export function standing(now = Date.now()): Array<{ source: string; name: string; resting: number; total: number; until?: number }> {
+  const rest = new Map(restingRows(now).map((r) => [r.source, r]));
+  const by = new Map<string, { source: string; name: string; resting: number; total: number; until?: number }>();
+  for (const r of routes()) {
+    const g = by.get(r.src.id);
+    if (g) g.total++;
+    else by.set(r.src.id, { source: r.src.id, name: r.src.name, resting: rest.get(r.src.id)?.resting ?? 0, total: 1, until: rest.get(r.src.id)?.until });
+  }
+  return [...by.values()];
+}
 export function restingRows(now = Date.now()): Array<{ source: string; name: string; resting: number; total: number; until: number; note: string }> {
   const by = new Map<string, { name: string; total: number; rests: Health[] }>();
   for (const r of routes()) {
@@ -257,7 +290,7 @@ export function state(): FreeState {
     routes: routes().map((r): FreeRouteView => {
       const x = health.get(r.id);
       const resting = x && x.until > now;
-      return { id: r.id, source: r.src.id, model: r.model, state: resting ? x.state : 'ready', until: resting ? x.until : undefined, note: resting ? x.note : undefined, served: x?.served ?? 0, failed: x?.failed ?? 0, lastAt: x?.lastAt };
+      return { id: r.id, source: r.src.id, model: r.model, state: resting ? x.state : 'ready', until: resting ? x.until : undefined, note: resting ? x.note : undefined, served: x?.served ?? 0, failed: x?.failed ?? 0, lastAt: x?.lastAt, badCalls: recentBad(x?.bad, now).length || undefined };
     }),
     last,
   };
@@ -317,6 +350,13 @@ export async function keyRefused(base: string, key: string): Promise<boolean> {
   const res = await fetch(`${base}/key`, { headers: { authorization: `Bearer ${key}`, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) }).catch(() => null);
   return res?.status === 401 || res?.status === 403;
 }
+
+/** Picks from before `auto` that are exactly what the app took by itself then. */
+const wasAuto = (src: FreeSource, st: FreeSourceSetting): boolean => {
+  if (st.auto !== undefined || !st.models.length || !st.available) return false;
+  const was = oldPicks(st.available, regex(src.suggest));
+  return was.length === st.models.length && was.every((m, i) => m === st.models[i]);
+};
 
 /** Free by the source's own tests. A source with a test never counts an untested model as free. */
 function isFree(src: FreeSource, m: Listed, only: RegExp | null): boolean {
@@ -391,13 +431,15 @@ export async function check(id: string, background = false, lookOnly = false): P
     const st = settingsOf(id);
     const contexts = { ...(st.contexts ?? {}) };
     for (const m of rows) if (size(m)) contexts[m.id] = size(m)!;
-    // First check: pick the likely coding models. Afterwards the person's picks stand, minus any that went away.
+    // Until the person changes the list, the app keeps it: every free model that can do the work. Their own picks stand,
+    // minus any that went away. A service that doesn't say which are free gives only its first few suggested ones.
     const suggest = regex(src.suggest);
+    const auto = freeListed(src) && !!(st.auto || (!st.models.length && !background) || wasAuto(src, st));
     const kept = st.models.filter((m) => available.includes(m) || !freeListed(src));
-    const models = st.models.length || background ? kept : available.filter((m) => !suggest || suggest.test(m)).slice(0, 4);
-    saveSource(id, { ...st, enabled: background || lookOnly ? st.enabled : st.enabled || models.length > 0, models, available, contexts, checkedAt: Date.now(), dropped: droppedPicks(st.dropped, st.models, kept) });
+    const models = auto ? autoPicks(available, suggest, contexts) : st.models.length || background ? kept : oldPicks(available, suggest);
+    saveSource(id, { ...st, auto: auto || undefined, enabled: background || lookOnly ? st.enabled : st.enabled || models.length > 0, models, available, contexts, checkedAt: Date.now(), dropped: auto ? undefined : droppedPicks(st.dropped, st.models, kept) });
     if (!background) forgive(id);
-    const gone = st.models.length - kept.length;
+    const gone = auto ? 0 : st.models.length - kept.length;
     // Called free only where the service says which ones are.
     const free = freeListed(src) ? 'free ' : '';
     const untested = key && src.publicList && !background ? ' The key itself is tested by your first message.' : '';
@@ -417,7 +459,7 @@ export async function refresh(): Promise<void> {
       await check(src.id).catch(() => undefined);
       continue;
     }
-    if (!st.enabled || !st.models.length || !freeListed(src)) continue;
+    if (!st.enabled || (!st.models.length && !st.auto) || !freeListed(src)) continue;
     await check(src.id, true).catch(() => undefined);
     // Its last pick is gone: the service answers nothing until the person picks another.
     const now = settingsOf(src.id);
@@ -438,10 +480,14 @@ export function allowed(id: string, models: string[]): string[] {
 }
 
 /** The person's own change on a service's card. It also answers the line about picks taken out, unless this change takes some out. */
-export function savePicks(id: string, enabled: boolean, models: string[]): void {
+export function savePicks(id: string, enabled: boolean, models: string[], auto = false): void {
   const st = settingsOf(id);
+  const src = sourceOf(id);
+  if (auto && src && freeListed(src)) return saveSource(id, { ...st, enabled, auto: true, models: autoPicks(allowed(id, st.available ?? src.known ?? []), regex(src.suggest), st.contexts), dropped: undefined });
   const kept = allowed(id, models);
-  saveSource(id, { ...st, enabled, models: kept, dropped: droppedPicks(undefined, models.filter((m) => st.models.includes(m)), kept) });
+  // Only switched on or off: the list is still the app's.
+  const same = models.length === st.models.length && models.every((m, i) => m === st.models[i]);
+  saveSource(id, { ...st, enabled, auto: same ? st.auto : undefined, models: kept, dropped: droppedPicks(undefined, models.filter((m) => st.models.includes(m)), kept) });
 }
 
 export function saveSource(id: string, s: FreeSourceSetting): void {
@@ -470,16 +516,18 @@ let doing: ((tid: string, what: 'thinking' | 'writing', chars: number, model: st
 /** A desktop notification. */
 let tell: ((title: string, body: string) => void) | undefined;
 
-export function init(deps: { changed: () => void; tell?: typeof tell; also?: () => void; doing?: typeof doing }): Promise<void> {
+export function init(deps: { /** Held until the app is opened. */ later: (run: () => void) => void; changed: () => void; tell?: typeof tell; also?: () => void; doing?: typeof doing }): Promise<void> {
   doing = deps.doing;
   tell = deps.tell;
   changed = deps.changed;
   also = deps.also;
   syncMenu();
   // Free lists change: a model that is no longer free must leave the rotation without waiting to be asked.
-  setTimeout(() => void refresh(), 20_000).unref();
-  looking = setInterval(() => void refresh(), LOOK_EVERY);
-  looking.unref();
+  deps.later(() => {
+    setTimeout(() => void refresh(), 20_000).unref();
+    looking = setInterval(() => void refresh(), LOOK_EVERY);
+    looking.unref();
+  });
   return new Promise((resolve) => {
     server = http.createServer((req, res) => void handle(req, res).catch((e) => fail(res, 500, 'api_error', (e as Error).message)));
     server.on('error', () => resolve());
@@ -548,7 +596,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return fail(res, 400, 'invalid_request_error', 'Not JSON.');
   }
   const size = estimate(msg);
-  // Which thread asked (runner.ts sets the header on threads that use this router): only for the picture reader's usage row.
+  // Which thread asked (runner.ts sets the header on threads that use this router): the model it stays on, and the picture reader's usage row.
   const tid = String(req.headers['x-krypt-thread'] ?? '');
   if (/^[\w-]{1,80}$/.test(tid)) askedBy.set(msg, tid);
   if (path === '/v1/messages/count_tokens') {
@@ -580,7 +628,7 @@ async function answerPaid(p: { src: FreeSource; key: string; name: string }, msg
   if (!model) return fail(res, 400, 'invalid_request_error', `Pick a model for ${p.name}.`);
   const sentAt = Date.now();
   const out = await attempt({ id: `${p.src.id}/${model}`, src: p.src, model, key: p.key }, msg, size, res, ac.signal);
-  if (out === 'done' || out === 'sent') return;
+  if (out === 'done' || out === 'broken' || out === 'sent') return;
   if (res.headersSent) return void res.end();
   const said = out.message || `HTTP ${out.status}`;
   // Nothing a retry or another model would fix, so not "overloaded": the thread says what is wrong and stops there.
@@ -612,6 +660,8 @@ const hostOf = (u: string): string => {
 /** Servers (or models) that want the newer name for the reply cap, and ones that take no temperature: learned from their own 400. */
 const newCapKey = new Set<string>();
 const noTemperature = new Set<string>();
+/** Free models that take only a short reply, learned the same way. */
+const lowCap = new Set<string>();
 /** Models that refused a request carrying a tool's picture (no image input): from then on they get the word "[image]" instead. Until the app restarts. */
 const noPictures = new Set<string>();
 /** How many of the latest tool pictures go along (settings.toolPictures; 2 unless changed, 0 for none). */
@@ -696,31 +746,55 @@ async function picturesAsWords(msg: AnthropicRequest, client: AbortSignal): Prom
 
 // ── Choosing a route ──────────────────────────────────────────────────────
 
-/** Try order: the pinned model, then the one that answered last, then the rest in order; one that keeps being slow goes last. */
-function candidates(model: string): Route[] {
-  const all = routes();
-  const now = Date.now();
-  const up = all.filter((r) => (health.get(r.id)?.until ?? 0) <= now);
-  const first = (id?: string): Route[] => up.filter((r) => r.id === id);
-  const pinned = model !== FREE_AUTO ? first(model) : [];
-  const sticky = first(last);
-  const rest = up.filter((r) => !pinned.includes(r) && !sticky.includes(r));
-  return [...pinned, ...slowLast([...sticky, ...rest], (id) => health.get(id)?.pace, now)];
+const awake = (r: Route): boolean => (health.get(r.id)?.until ?? 0) <= Date.now();
+/** It has not refused a request of this size or smaller for its length. */
+const takes = (r: Route, size: number): boolean => size < (health.get(r.id)?.tooBig ?? Infinity);
+
+/** The models that are up, in the order to try them (routeOrder). */
+function candidates(model: string, tid?: string): Route[] {
+  return routeOrder(routes().filter(awake), {
+    pin: model,
+    mine: tid && mine.get(tid),
+    busy: (source) => inFlight.get(source) ?? 0,
+    pace: (id) => health.get(id)?.pace,
+    bad: (id) => health.get(id)?.bad,
+    now: Date.now(),
+  });
 }
 
-function rest(r: Route, ms: number, note: string, kind: Health['state'] = 'resting'): void {
+function stay(tid: string | undefined, id: string): void {
+  if (!tid) return;
+  mine.delete(tid);
+  mine.set(tid, id);
+  if (mine.size > MAX_MINE) mine.delete(mine.keys().next().value!);
+}
+
+/** A longer rest stands: only a request sent before it can still come back with a shorter one. */
+function layDown(r: Route, ms: number, note: string, state: Health['state'], fault?: Health['fault']): void {
   const x = h(r.id);
-  x.until = Date.now() + ms;
-  x.state = kind;
-  x.note = note.slice(0, 200);
-  x.failed++;
+  const now = Date.now();
+  if (x.until >= now + ms) return;
+  Object.assign(x, { until: now + ms, restedAt: now, state, note: note.slice(0, 200), fault });
+}
+
+function rest(r: Route, ms: number, note: string, kind: Health['state'] = 'resting', fault?: Health['fault']): void {
+  layDown(r, ms, note, kind, fault);
+  h(r.id).failed++;
   changed();
 }
 
-const untilMidnightUtc = (): number => {
-  const d = new Date();
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - d.getTime() + 60_000;
-};
+/** The same for every model of its service: what stopped this one stops them all. */
+function restAll(r: Route, ms: number, note: string, fault?: Health['fault']): void {
+  for (const o of routes()) if (o.src.id === r.src.id && o.id !== r.id) layDown(o, ms, note, 'resting', fault);
+  rest(r, ms, note, 'resting', fault);
+}
+
+/** It took the request and went silent. Requests that hung side by side count once. */
+function hung(r: Route, askedAt: number, why: string): void {
+  const x = h(r.id);
+  if (lifts(x.restedAt, askedAt)) x.hangs = (x.hangs ?? 0) + 1;
+  rest(r, hangRest(x.hangs ?? 1), why, 'resting', 'server');
+}
 
 function retryAfter(v: string | null): number | null {
   if (!v) return null;
@@ -753,6 +827,13 @@ const LONG_REST = 20 * 60_000;
 /** Longer than this is not worth sitting out inside a turn: the engine would retry in silence for minutes. */
 const SIT_OUT = 45_000;
 const LIMITED = /quota|rate.?limit|too many requests|per.?day|daily/i;
+/** OpenRouter passing on one model host's own refusal: not the account's limit. */
+const UPSTREAM = /provider returned error/i;
+/** No connection at all, so no model of that service can be reached either. */
+const NO_LINE = /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)$/;
+const NOT_REACHED = 'no free service could be reached';
+const NO_REPLY = 'no free service gave an answer';
+const WEB_PAGE = 'A web page came back in place of an answer. A Wi-Fi sign-in page does that.';
 
 /**
  * What a refusal means for this route: rest it, or nothing when the request
@@ -760,52 +841,61 @@ const LIMITED = /quota|rate.?limit|too many requests|per.?day|daily/i;
  * take). The next route gets the same request either way.
  */
 function judge(r: Route, status: number, text: string, headers: Headers | null, size: number): void {
-  const msg = errorText(text) || `HTTP ${status}`;
+  const msg = errorText(text, true) || `HTTP ${status}`;
+  // About the key or the model only its own words count, not those of a host behind it.
+  const own = errorText(text);
   if (status === 429) {
     // A day's allowance only when the service says so; a per-minute limit says "quota" too.
     const daily = /per.?day|daily|\bRPD\b/i.test(text);
+    const now = Date.now();
     const told = retryAfter(headers?.get('retry-after') ?? null);
-    const wait = daily ? told ?? untilMidnightUtc() : told ?? retryHint(text) ?? (GONE_FOR_NOW.test(text) ? LONG_REST : 60_000);
+    // OpenRouter also writes its headers into the error itself.
+    const reset = resetIn(headers?.get('x-ratelimit-reset') ?? /"X-RateLimit-Reset"\s*:\s*"?(\d+)/i.exec(text)?.[1], now);
+    const wait = Math.max(daily ? told ?? reset ?? nextMidnight(now, r.src.dayZone) - now + 60_000 : told ?? retryHint(text) ?? reset ?? (GONE_FOR_NOW.test(text) ? LONG_REST : 60_000), 5_000);
     const note = daily ? `Used up for today. ${msg}` : msg;
-    rest(r, Math.max(wait, 5_000), note);
     // A limit on the whole account or network address (OpenRouter's daily free cap, Kilo's per-address
     // hour) covers every model there: rest them all rather than send the same request again. Gemini's
     // daily limits are per model, so "daily" alone is not enough.
-    if (r.src.noKey || /free-models-per-day/i.test(text)) {
-      const until = Date.now() + Math.max(wait, 5_000);
-      for (const o of routes())
-        if (o.src.id === r.src.id && o.id !== r.id) {
-          const x = h(o.id);
-          if (x.until >= until) continue;
-          x.until = until;
-          x.state = 'resting';
-          x.note = note.slice(0, 200);
-        }
-      changed();
-    }
+    if (r.src.noKey || (r.src.wholeLimit && !UPSTREAM.test(text)) || /free-models-per-(day|min)/i.test(text)) restAll(r, wait, note);
+    else rest(r, wait, note);
   } else if (status === 402) rest(r, 6 * 3_600_000, `Needs credit. ${msg}`);
-  else if (status === 401 || status === 403) rest(r, 86_400_000, `Key refused. ${msg}`, 'refused');
-  else if (status === 404) rest(r, 86_400_000, `Not offered any more. ${msg}`, 'gone');
+  else if (status === 401) {
+    // The key, not the model: every model there would hear the same.
+    for (const o of routes()) if (o.src.id === r.src.id && o.key === r.key) rest(o, 86_400_000, `Key refused. ${msg}`, 'refused');
+  } else if (status === 403) {
+    // Blocked networks, one flagged message and one closed model say 403 too: the key only when the service says so.
+    if (/^\s*</.test(text)) restAll(r, 30_000, WEB_PAGE, 'net');
+    else if (wholeJson(text) && KEY_REFUSED.test(own)) rest(r, 86_400_000, `Key refused. ${msg}`, 'refused');
+    else rest(r, 30 * 60_000, `Refused this request. ${msg}`, 'resting', 'server');
+  } else if (status === 404) rest(r, 86_400_000, `Not offered any more. ${msg}`, 'gone');
   else if (status === 400 || status === 413 || status === 422) {
     if (status === 413 || CONTEXT.test(msg)) {
       const x = h(r.id);
       x.tooBig = Math.min(x.tooBig ?? Infinity, size);
       x.failed++;
-    } else if (KEY_REFUSED.test(msg)) rest(r, 86_400_000, `Key refused. ${msg}`, 'refused');
-    else if (MODEL_GONE.test(msg)) rest(r, 86_400_000, `Not offered any more. ${msg}`, 'gone');
+    } else if (KEY_REFUSED.test(own)) rest(r, 86_400_000, `Key refused. ${msg}`, 'refused');
+    else if (MODEL_GONE.test(own)) rest(r, 86_400_000, `Not offered any more. ${msg}`, 'gone');
     else if (LIMITED.test(text)) judge(r, 429, text, headers, size);
     // Anything else is this request's own shape: skip this route for it, and only for it.
-  } else rest(r, 30_000, msg);
+  } else rest(r, 30_000, msg, 'resting', 'server');
 }
 
-function errorText(text: string): string {
+/** What an error says. `under`: with the model host's own words, where OpenRouter only says "Provider returned error". */
+function errorText(text: string, under = false): string {
   try {
-    const j = JSON.parse(text) as { error?: { message?: string; metadata?: { raw?: string } } | string; message?: string };
+    const j = JSON.parse(text) as ErrorBody & { error?: ErrorBody | string };
     const e = typeof j.error === 'string' ? j.error : j.error?.message;
-    return String(e ?? j.message ?? text).slice(0, 300);
+    const said = String(e ?? j.message ?? text);
+    const raw = under && UPSTREAM.test(said) ? (typeof j.error === 'object' ? j.error : j)?.metadata?.raw : undefined;
+    return (raw ? `${said}: ${typeof raw === 'string' ? raw : JSON.stringify(raw)}` : said).slice(0, 300);
   } catch {
     return text.slice(0, 300);
   }
+}
+
+interface ErrorBody {
+  message?: string;
+  metadata?: { raw?: unknown };
 }
 
 async function answer(msg: AnthropicRequest, size: number, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -813,25 +903,42 @@ async function answer(msg: AnthropicRequest, size: number, req: http.IncomingMes
   res.on('close', () => ac.abort());
   let lastErr = '';
   let lastStatus = 503;
-  const tried = new Set<string>();
-  for (const r of candidates(msg.model ?? FREE_AUTO)) {
+  let asked = 0;
+  const tid = askedBy.get(msg);
+  if (tid) noAnswer.delete(tid);
+  const none = (why: string): void => void (tid && noAnswer.set(tid, why));
+  const list = candidates(msg.model ?? FREE_AUTO, tid);
+  /** Models of one service that took this request and never answered: after two, its others are not worth two minutes each. */
+  const silent = new Map<string, number>();
+  // Awake is asked again each time: another model's account-wide limit or another request may have rested it since.
+  const open = (r: Route): boolean => awake(r) && takes(r, size) && (silent.get(r.src.id) ?? 0) < 2;
+  for (const [i, r] of list.entries()) {
     if (ac.signal.aborted) return;
-    const x = health.get(r.id);
-    if (x?.tooBig && size >= x.tooBig) continue;
-    // Rested since the list was made, by another model's account-wide limit or another request.
-    if ((x?.until ?? 0) > Date.now()) continue;
-    tried.add(r.id);
-    const out = await attempt(r, msg, size, res, ac.signal);
+    if (!open(r)) continue;
+    asked++;
+    const askedAt = Date.now();
+    inFlight.set(r.src.id, (inFlight.get(r.src.id) ?? 0) + 1);
+    const out = await attempt(r, msg, size, res, ac.signal, () => list.slice(i + 1).some(open)).finally(() => inFlight.set(r.src.id, inFlight.get(r.src.id)! - 1));
     if (out === 'done') {
       const y = h(r.id);
       y.served++;
       y.lastAt = Date.now();
-      y.until = 0;
+      y.hangs = undefined;
       last = r.id;
+      if (lifts(y.restedAt, askedAt)) {
+        y.until = 0;
+        stay(tid, r.id);
+      }
+      changed();
+      return;
+    }
+    if (out === 'broken') {
+      h(r.id).failed++;
       changed();
       return;
     }
     if (out === 'sent') return; // failed after the answer had started, or Claude Code hung up: nothing more to do
+    if (out.kind === 'slow') silent.set(r.src.id, (silent.get(r.src.id) ?? 0) + 1);
     lastErr = out.message;
     lastStatus = out.status;
   }
@@ -842,29 +949,49 @@ async function answer(msg: AnthropicRequest, size: number, req: http.IncomingMes
   const all = routes();
   if (!all.length) return fail(res, 400, 'invalid_request_error', 'No free models are set up. Settings, Models, Free models: turn on at least one service.');
   const now = Date.now();
-  const back = all.map((r) => health.get(r.id)).filter((x): x is Health => !!x && x.until > now && x.state === 'resting').map((x) => x.until);
-  const ready = all.some((r) => (health.get(r.id)?.until ?? 0) <= now);
-  if (back.length && !ready) {
-    const wait = Math.min(...back) - now;
+  // Up, or back by itself: a refused key or a model that is gone is neither.
+  const usable = all.filter((r) => awake(r) || health.get(r.id)?.state === 'resting');
+  const fit = usable.filter((r) => takes(r, size));
+  // Claude Code knows this wording and compacts instead of sending the same oversized request again.
+  if (usable.length && !fit.length) return fail(res, 400, 'invalid_request_error', 'prompt is too long: every free model here refused this conversation for its length. Compact it (/compact) or start a new thread.');
+  if (fit.length && !fit.some(awake)) {
+    const resting = fit.map((r) => ({ r, x: h(r.id) })).sort((a, b) => a.x.until - b.x.until);
+    const { r, x } = resting[0];
+    const wait = Math.max(x.until - now, 1_000);
     const at = new Date(now + wait).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (!usable.some(awake) && resting.every((y) => y.x.fault)) none(resting.every((y) => y.x.fault === 'net') ? NOT_REACHED : NO_REPLY);
+    const why = usable.some(awake)
+      ? `This conversation is too long for the free models that are up. One that may take it is back at ${at}. Compact it (/compact) to go on sooner.`
+      : resting.every((y) => y.x.fault === 'net')
+        ? `Could not reach any free service. Check the internet connection. The app tries them again at ${at}.`
+        : resting.every((y) => y.x.fault)
+          ? `No free service gave an answer. ${r.src.name}: ${(x.note ?? '').replace(/[.\s]+$/, '')}. The app tries them again at ${at}.`
+          : x.fault
+            ? `Some free models are used up for now, and the others gave no answer. The app tries them again at ${at}.`
+            : `Free usage limit: every free model is resting. The app tries them again at ${at}. Turn on another free service in Settings, Models to have more of them.`;
+    // A 429 whatever the reason: it is what lets the thread move to a backup or a model on this computer.
     // A long wait ends the turn, so the thread says so at once and the next free model or a backup can take over.
-    return fail(res, 429, 'rate_limit_error', `Free usage limit: every free model is resting. The app tries them again at ${at}. Turn on another free service in Settings, Models to have more of them.`, wait > SIT_OUT ? { 'x-should-retry': 'false' } : { 'retry-after': String(Math.ceil(wait / 1000)) });
+    return fail(res, 429, 'rate_limit_error', why, wait > SIT_OUT ? { 'x-should-retry': 'false' } : { 'retry-after': String(Math.ceil(wait / 1000)) });
   }
   // Nothing is up and nothing is only resting: every model was refused (a wrong key) or is gone. Say which, and don't have it asked again.
-  if (!ready) {
+  if (!usable.length) {
     const r = all.find((x) => health.get(x.id)?.state === 'refused') ?? all[0];
     const x = health.get(r.id);
     const way = x?.state === 'refused' && !r.src.noKey ? 'Paste its key again or pick other models' : 'Pick other models';
     return fail(res, 400, 'invalid_request_error', `No free model could answer. ${r.src.name}: ${(x?.note || lastErr).replace(/[.\s]+$/, '')}. ${way} in Settings, Models, Free models.`, { 'x-should-retry': 'false' });
   }
-  if (!tried.size) return fail(res, 400, 'invalid_request_error', 'This conversation is longer than any free model takes. Compact it (/compact) or start a new thread.');
+  // One woke up while the others were being asked.
+  if (!asked) return fail(res, 429, 'rate_limit_error', 'A free model just came back. Send it again.', { 'retry-after': '1' });
   const bad = lastStatus === 400 || lastStatus === 413 || lastStatus === 422;
-  return fail(res, bad ? 400 : 429, bad ? 'invalid_request_error' : 'rate_limit_error', `No free model could answer. Last said: ${lastErr}`);
+  if (silent.size) none(NO_REPLY);
+  // After minutes of silence the turn ends here, or it would sit through the same again.
+  return fail(res, bad ? 400 : 429, bad ? 'invalid_request_error' : 'rate_limit_error', `No free model could answer. Last said: ${lastErr}`, silent.size ? { 'x-should-retry': 'false' } : {});
 }
 
 // ── One try ───────────────────────────────────────────────────────────────
 
-type Outcome = 'done' | 'sent' | { status: number; message: string; kind?: 'unreachable' | 'slow' | 'empty'; retryAfter?: string };
+/** `broken`: passed on with a tool call that can't work, because there was nobody else to ask. */
+type Outcome = 'done' | 'broken' | 'sent' | { status: number; message: string; kind?: 'unreachable' | 'slow' | 'empty'; retryAfter?: string };
 
 const FIRST_BYTE_MS = 120_000;
 /** The person's own server nearby: a first message is long, and a slow computer reads it for many minutes. */
@@ -904,7 +1031,8 @@ interface Watch {
   at: number;
 }
 
-async function attempt(r: Route, msg: AnthropicRequest, size: number, res: http.ServerResponse, client: AbortSignal, small = false): Promise<Outcome> {
+/** `others`: whether another free model could take the request over. Left out for the person's own server, whose answer goes on as it came. */
+async function attempt(r: Route, msg: AnthropicRequest, size: number, res: http.ServerResponse, client: AbortSignal, others?: () => boolean, small = false): Promise<Outcome> {
   // A model that refused pictures before gets them as words (described by the picture reader, or a note).
   if (noPictures.has(r.id)) {
     msg = await picturesAsWords(msg, client);
@@ -947,7 +1075,9 @@ async function attempt(r: Route, msg: AnthropicRequest, size: number, res: http.
       const slow = !!w.timedOut() || code === 'UND_ERR_HEADERS_TIMEOUT';
       // "fetch failed" says nothing: the reason under it does.
       const why = w.timedOut() ?? (code === 'ECONNREFUSED' ? 'nothing answers at that address' : code === 'ENOTFOUND' ? 'there is no such address' : `${(e as Error)?.message || 'No answer.'}${code ? ` (${code})` : ''}`);
-      rest(r, 30_000, why);
+      if (slow) hung(r, w.at, why);
+      else if (NO_LINE.test(code ?? '')) restAll(r, 30_000, why, 'net');
+      else rest(r, 30_000, why, 'resting', 'net');
       return { status: 503, message: why, kind: slow ? 'slow' : 'unreachable' };
     }
     if (!upstream.ok) {
@@ -957,23 +1087,29 @@ async function attempt(r: Route, msg: AnthropicRequest, size: number, res: http.
       // OpenAI's reasoning models take max_completion_tokens, not max_tokens, and no temperature of their own: once more, their way.
       if (upstream.status === 400 && !newCapKey.has(r.id) && /max_completion_tokens/i.test(text) && /max_tokens/i.test(text.replace(/max_completion_tokens/gi, ''))) {
         newCapKey.add(r.id);
-        return await attempt(r, msg, size, res, client, small);
+        return await attempt(r, msg, size, res, client, others, small);
       }
       if (upstream.status === 400 && !noTemperature.has(r.id) && /temperature/i.test(text) && /unsupported|not supported|only the default/i.test(text)) {
         noTemperature.add(r.id);
-        return await attempt(r, msg, size, res, client, small);
+        return await attempt(r, msg, size, res, client, others, small);
       }
-      if (!small && upstream.status === 400 && /max_tokens|max_completion_tokens|maximum.{0,20}output/i.test(text)) return await attempt(r, msg, size, res, client, true);
+      if (!small && upstream.status === 400 && /max_tokens|max_completion_tokens|maximum.{0,20}output/i.test(text)) {
+        const out = await attempt(r, msg, size, res, client, others, true);
+        // Remembered, or every step asks twice. Not when the conversation left no room: a shorter one has it.
+        if (others && out === 'done' && !CONTEXT.test(text)) lowCap.add(r.id);
+        return out;
+      }
       // A model that reads no pictures refuses them: once more, with each picture as words (picturesAsWords).
       // OpenRouter says it with a 404 ("no endpoints found that support image input").
       if (anyPictures(payload) && !noPictures.has(r.id) && [400, 404, 415, 422].includes(upstream.status) && PICTURE_REFUSED.test(text) && !CONTEXT.test(errorText(text))) {
         noPictures.add(r.id);
-        return await attempt(r, msg, size, res, client, small);
+        return await attempt(r, msg, size, res, client, others, small);
       }
       judge(r, upstream.status, text, upstream.headers, size);
-      return { status: upstream.status, message: errorText(text), retryAfter: upstream.headers.get('retry-after') ?? undefined };
+      return { status: upstream.status, message: errorText(text, !!others), retryAfter: upstream.headers.get('retry-after') ?? undefined };
     }
-    return msg.stream ? await relayStream(r, upstream, res, size, w) : await relayWhole(r, upstream, res, size, w);
+    const check = others && { others, tools: given(msg) };
+    return msg.stream ? await relayStream(r, upstream, res, size, w, check) : await relayWhole(r, upstream, res, size, w, check);
   } finally {
     clearTimeout(timer);
   }
@@ -1112,6 +1248,9 @@ function cleanSchema(s: unknown): unknown {
   return out;
 }
 
+/** The tools a model gets. Server tools (web search and the like) run on Anthropic's side only. */
+const given = (m: AnthropicRequest): NonNullable<AnthropicRequest['tools']> => (m.tools ?? []).filter((t) => t.input_schema);
+
 function toOpenAI(m: AnthropicRequest, r: Route, small: boolean): Record<string, unknown> {
   const messages: OAMessage[] = [];
   const sys = typeof m.system === 'string' ? m.system : textOf(m.system);
@@ -1161,10 +1300,9 @@ function toOpenAI(m: AnthropicRequest, r: Route, small: boolean): Record<string,
     }
     messages.push({ role: 'user', content: parts.every((p) => p.type === 'text') ? parts.map((p) => (p as { text: string }).text).join('\n\n') : parts });
   }
-  // Server tools (web search and the like) run on Anthropic's side only.
-  const tools = (m.tools ?? []).filter((t) => t.input_schema).map((t) => ({ type: 'function', function: { name: t.name, description: (t.description ?? '').slice(0, 4000), parameters: cleanSchema(t.input_schema) } }));
+  const tools = given(m).map((t) => ({ type: 'function', function: { name: t.name, description: (t.description ?? '').slice(0, 4000), parameters: cleanSchema(t.input_schema) } }));
   const choice = m.tool_choice;
-  const cap = small ? 4096 : r.src.maxOut ?? 16_384;
+  const cap = small || lowCap.has(r.id) ? 4096 : r.src.maxOut ?? 16_384;
   return {
     model: r.model,
     messages,
@@ -1198,28 +1336,57 @@ function statusOf(err: unknown): number {
   return code >= 400 && code < 600 ? code : 503;
 }
 
-async function relayWhole(r: Route, up: Response, res: http.ServerResponse, size: number, w: Watch): Promise<Outcome> {
+/** For a free model's answer: what it could call, and whether another model could take the request over. */
+interface Check {
+  others: () => boolean;
+  tools: NonNullable<AnthropicRequest['tools']>;
+}
+
+/** A broken tool call in a finished answer, noted against the model that wrote it. */
+function brokenCall(r: Route, calls: Array<{ name: string; args: string }>, finish: string | null | undefined, check?: Check): string | null {
+  if (!check) return null;
+  const needs = check.tools.filter((t) => (t.input_schema as { required?: unknown[] }).required?.length).map((t) => t.name);
+  const bad = badAnswer(calls, finish, check.tools.map((t) => t.name), needs);
+  if (bad) {
+    const x = h(r.id);
+    x.bad = [...recentBad(x.bad, Date.now()), Date.now()];
+  }
+  return bad;
+}
+/** Nothing of it was sent on, so the next model gets the request, as after an empty answer. */
+function handOver(r: Route, bad: string): Outcome {
+  const message = `It wrote a broken tool call: ${bad}.`;
+  rest(r, 30_000, message, 'resting', 'server');
+  return { status: 503, message, kind: 'empty' };
+}
+
+async function relayWhole(r: Route, up: Response, res: http.ServerResponse, size: number, w: Watch, check?: Check): Promise<Outcome> {
   w.arm(firstWait(r.src), NO_ANSWER);
   const j = (await up.json().catch(() => null)) as { choices?: Array<{ message?: { content?: string | null; tool_calls?: StreamCall[] }; finish_reason?: string }>; usage?: Usage; error?: unknown } | null;
   if (w.client.aborted) return 'sent';
   const late = w.timedOut();
   if (!j && late) {
-    rest(r, 30_000, late);
+    hung(r, w.at, late);
     return { status: 503, message: late, kind: 'slow' };
   }
   const choice = j?.choices?.[0];
   if (j?.error || choice?.finish_reason === 'error') {
     const text = j?.error ? JSON.stringify(j.error) : 'The model stopped with an error.';
     judge(r, j?.error ? statusOf(j.error) : 503, text, null, size);
-    return { status: j?.error ? statusOf(j.error) : 503, message: errorText(text) };
+    return { status: j?.error ? statusOf(j.error) : 503, message: errorText(text, !!check) };
   }
   const content: Block[] = [];
-  if (choice?.message?.content) content.push({ type: 'text', text: choice.message.content });
+  const said = choice?.message?.content;
+  if (said && (!check || said.trim())) content.push({ type: 'text', text: said });
   for (const c of choice?.message?.tool_calls ?? []) content.push({ type: 'tool_use', id: signedId(r, c.id, c.extra_content), name: c.function?.name ?? '', input: parseArgs(c.function?.arguments) });
+  // Blank, and nobody else to ask: it goes on as it came.
+  if (!content.length && said && !check!.others()) content.push({ type: 'text', text: said });
   if (!content.length) {
     judge(r, 503, JSON.stringify(j?.error ?? 'An empty answer.'), null, size);
     return { status: 503, message: 'An empty answer.', kind: 'empty' };
   }
+  const bad = brokenCall(r, (choice?.message?.tool_calls ?? []).map((c) => ({ name: c.function?.name ?? '', args: String(c.function?.arguments ?? '') })), choice?.finish_reason, check);
+  if (bad && check!.others()) return handOver(r, bad);
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(
     JSON.stringify({
@@ -1235,7 +1402,7 @@ async function relayWhole(r: Route, up: Response, res: http.ServerResponse, size
       usage: { input_tokens: j?.usage?.prompt_tokens ?? size, output_tokens: j?.usage?.completion_tokens ?? Math.ceil(JSON.stringify(content).length / 4) },
     }),
   );
-  return 'done';
+  return bad ? 'broken' : 'done';
 }
 
 function parseArgs(s?: string): unknown {
@@ -1256,7 +1423,9 @@ function parseArgs(s?: string): unknown {
  *
  * Tool calls are gathered whole and sent when the answer ends: services mark
  * them by index, by id, by name or not at all, and pieces of an earlier call
- * can come after a later one has started.
+ * can come after a later one has started. For a free model they do not start
+ * the answer either, nor does blank text: a broken call with nothing said
+ * before it goes to the next model.
  */
 interface StreamCall {
   index?: number;
@@ -1288,7 +1457,7 @@ const wholeJson = (s: string): boolean => {
   }
 };
 
-async function relayStream(r: Route, up: Response, res: http.ServerResponse, size: number, w: Watch): Promise<Outcome> {
+async function relayStream(r: Route, up: Response, res: http.ServerResponse, size: number, w: Watch, check?: Check): Promise<Outcome> {
   const reader = up.body?.getReader();
   if (!reader) return { status: 503, message: 'No body.' };
   const dec = new TextDecoder();
@@ -1304,19 +1473,41 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
   let sawDone = false;
   let usage: Usage = {};
   let pingAt = 0;
+  /** Blank text before anything else. */
+  let blank = '';
+  let timed = false;
+  /** The first line that was no part of an event stream. */
+  let stray = '';
   const send = (event: string, data: unknown): void => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  /** Its first words or first piece of a call: thinking before that is waiting, to the person. */
+  const clocked = (): void => {
+    if (timed) return;
+    timed = true;
+    const x = h(r.id);
+    x.pace = paced(x.pace, Date.now() - w.at, Date.now());
   };
   const begin = (): void => {
     if (started) return;
     started = true;
     w.arm(IDLE_MS, WENT_QUIET);
     pingAt = Date.now();
-    // Its first words or first piece of a call: thinking before that is waiting, to the person.
-    const x = h(r.id);
-    x.pace = paced(x.pace, pingAt - w.at, pingAt);
+    clocked();
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
     send('message_start', { type: 'message_start', message: { id: msgId(), type: 'message', role: 'assistant', model: r.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: size, output_tokens: 0 } } });
+  };
+  /** Text goes on, with the blank held back before it. */
+  const sendText = (s: string): void => {
+    begin();
+    if (!textOpen) {
+      index++;
+      textOpen = true;
+      send('content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } });
+    }
+    send('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: blank + s } });
+    outChars += blank.length + s.length;
+    blank = '';
   };
   const closeText = (): void => {
     if (textOpen) send('content_block_stop', { type: 'content_block_stop', index });
@@ -1349,13 +1540,13 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
     if (j.error || c?.finish_reason === 'error') {
       const text = j.error ? JSON.stringify(j.error) : 'The model stopped with an error.';
       const status = j.error ? statusOf(j.error) : 503;
-      const message = errorText(text);
+      const message = errorText(text, !!check);
       if (!started) {
         judge(r, status, text, null, size);
         return { status, message };
       }
       if ([401, 402, 403, 404, 429].includes(status)) judge(r, status, text, null, size);
-      else rest(r, 30_000, message);
+      else rest(r, 30_000, message, 'resting', 'server');
       return broken(j.error && [429, 503, 529].includes(status) ? 'overloaded_error' : 'api_error', message);
     }
     if (j.usage) usage = j.usage;
@@ -1367,18 +1558,11 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
     thoughtChars += thought.length;
     if (w.tid && thought) doing?.(w.tid, 'thinking', thoughtChars, r.model);
     else if (w.tid && d.tool_calls?.length) doing?.(w.tid, 'writing', calls.reduce((n, x) => n + x.args.length, 0), r.model);
-    if (d.content) {
-      begin();
-      if (!textOpen) {
-        index++;
-        textOpen = true;
-        send('content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } });
-      }
-      send('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: d.content } });
-      outChars += d.content.length;
-    }
+    if (d.content && check && !started && !d.content.trim()) blank += d.content;
+    else if (d.content) sendText(d.content);
     for (const t of d.tool_calls ?? []) {
-      begin();
+      if (check) clocked();
+      else begin();
       const call = callFor(t);
       if (t.extra_content) call.extra = t.extra_content;
       if (t.function?.name && !call.name) call.name = t.function.name;
@@ -1388,7 +1572,7 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
       }
     }
     // Calls are held until the end: keep the line to Claude Code busy meanwhile.
-    if (d.tool_calls?.length && Date.now() - pingAt > 5_000) {
+    if (started && d.tool_calls?.length && Date.now() - pingAt > 5_000) {
       pingAt = Date.now();
       send('ping', { type: 'ping' });
     }
@@ -1406,7 +1590,10 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
-        if (!line.startsWith('data:')) continue;
+        if (!line.startsWith('data:')) {
+          stray ||= line;
+          continue;
+        }
         const data = line.slice(5).trim();
         if (data === '[DONE]') {
           sawDone = true;
@@ -1432,13 +1619,21 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
       return 'sent';
     }
     const why = w.timedOut() ?? ((e as Error)?.message || 'The stream broke.');
-    rest(r, 30_000, why);
+    if (w.timedOut()) hung(r, w.at, why);
+    else rest(r, 30_000, why, 'resting', 'server');
     if (!started) return { status: 503, message: why, ...(w.timedOut() === NO_ANSWER ? { kind: 'slow' as const } : {}) };
     return broken('api_error', `${why} The answer was cut off.`);
   }
-  if (!started) {
+  const real = calls.filter((c) => c.name || c.args);
+  if (check && !started && (stray || buf.trim()).startsWith('<')) {
+    restAll(r, 30_000, WEB_PAGE, 'net');
+    return { status: 503, message: WEB_PAGE, kind: 'unreachable' };
+  }
+  // Only blank text, and nobody else to ask: it goes on as it came.
+  if (!started && blank && !real.length && (finish || sawDone) && !check!.others()) sendText('');
+  if (!started && (!real.length || (!finish && !sawDone))) {
     if (!finish && !sawDone) {
-      rest(r, 30_000, 'The stream ended before any answer.');
+      rest(r, 30_000, 'The stream ended before any answer.', 'resting', 'server');
       return { status: 503, message: 'The stream ended before any answer.' };
     }
     judge(r, 503, 'The model sent back an empty answer.', null, size);
@@ -1446,12 +1641,14 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
   }
   // Neither a finish reason nor [DONE]: the service cut the stream.
   if (!finish && !sawDone) {
-    rest(r, 30_000, 'The stream ended partway.');
+    rest(r, 30_000, 'The stream ended partway.', 'resting', 'server');
     return broken('api_error', 'The stream ended partway. The answer was cut off.');
   }
+  const bad = brokenCall(r, real, finish, check);
+  if (bad && !started && check!.others()) return handOver(r, bad);
+  begin();
   closeText();
-  for (const c of calls) {
-    if (!c.name && !c.args) continue;
+  for (const c of real) {
     index++;
     send('content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id: signedId(r, c.up, c.extra), name: c.name, input: {} } });
     send('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(parseArgs(c.args)) } });
@@ -1460,5 +1657,5 @@ async function relayStream(r: Route, up: Response, res: http.ServerResponse, siz
   send('message_delta', { type: 'message_delta', delta: { stop_reason: stopOf(finish, calls.length > 0), stop_sequence: null, ...(finish === 'content_filter' ? { stop_details: FILTERED } : {}) }, usage: { input_tokens: usage.prompt_tokens ?? size, output_tokens: usage.completion_tokens ?? Math.ceil(outChars / 4) } });
   send('message_stop', { type: 'message_stop' });
   res.end();
-  return 'done';
+  return bad ? 'broken' : 'done';
 }

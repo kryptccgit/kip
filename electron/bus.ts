@@ -27,6 +27,12 @@ export function onToolDone(fn: typeof toolDone): void {
   toolDone = fn;
 }
 
+let onEach: ((tid: string, it: Extract<Item, { kind: 'tool' }>, was?: string) => void) | undefined;
+/** Every step of every tool call, with how it stood before. */
+export function onTool(fn: typeof onEach): void {
+  onEach = fn;
+}
+
 export const log = (level: 'info' | 'warn' | 'error', msg: string): void => deps.log(level, msg);
 export const activity = (): void => deps.onActivity();
 
@@ -53,6 +59,7 @@ export function item(tid: string, it: Item): void {
   store.upsertItem(tid, it);
   deps.emit({ type: 'upsert', threadId: tid, item: it });
   activityLog.onItem(tid, it, prev);
+  if (it.kind === 'tool') onEach?.(tid, it, prev?.kind === 'tool' ? prev.status : undefined);
   if (it.kind === 'tool' && it.status === 'done' && prev?.kind === 'tool' && prev.status === 'running') toolDone?.(tid, it.name, it.input ?? {}, edited(it));
   if (it.kind === 'tool' && (it.status === 'done' || it.status === 'error') && prev?.kind === 'tool' && prev.status === 'running') journal.tool(tid, it.name, it.status === 'done', edited(it));
   // What a thread showed as an error is in the log too, so a bug report has it. The first line only: never a reply.
@@ -85,7 +92,7 @@ export const isFailingOver = (tid: string): boolean => failingOver.has(tid);
 
 /** The transcript was replaced (a rewind). */
 export function reset(tid: string): void {
-  deps.emit({ type: 'reset', threadId: tid, items: store.items(tid) });
+  deps.emit({ type: 'reset', threadId: tid, items: store.items(tid) as Item[] }); // the window's own copy
 }
 
 export const limits = (info: LimitInfo): void => deps.onLimits?.(info);
@@ -118,6 +125,7 @@ export function running(tid: string, on: boolean): void {
   if (on) live.add(tid);
   else live.delete(tid);
   journal.running(tid, on);
+  store.turn(tid, on);
   deps.emit({ type: 'running', threadId: tid, running: on });
   deps.onActivity();
   deps.onRunning?.(tid, on);
@@ -143,12 +151,7 @@ export function amend(tid: string, id: string, patch: Partial<Extract<Item, { ki
 
 /** Append streamed text to a text or thinking item. */
 export function appendText(tid: string, itemId: string, text: string): void {
-  const it = store.findItem(tid, itemId);
-  if (it && (it.kind === 'text' || it.kind === 'thinking')) {
-    it.text += text;
-    store.markDirty(tid);
-    delta(tid, itemId, text);
-  }
+  if (store.addText(tid, itemId, text)) delta(tid, itemId, text);
 }
 
 export function titleFrom(text: string): string {

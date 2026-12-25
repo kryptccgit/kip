@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   animateGlassValue, cubicBezier, glassValue, useLensWobble, type GlassAnimation,
 } from '@samasante/liquid-glass';
@@ -36,7 +36,9 @@ export function useGlideLens(
     // The axis the lens travels on: what the wobble reads velocity from.
     travel: glassValue(0),
   }), []);
-  const layout = useRef({ w: 0, h: 0, shown: false });
+  // What was last written, and to which element: a lens that was taken away and drawn again is a new one, with none of it.
+  const layout = useRef<{ w: number; h: number; shown: boolean; el: HTMLElement | null }>({ w: 0, h: 0, shown: false, el: null });
+  const [mounts, again] = useState(0);
   const anims = useRef<GlassAnimation[]>([]);
   const holdRef = useRef(0);
   const kickRef = useRef<() => void>(() => {});
@@ -69,9 +71,14 @@ export function useGlideLens(
   }, [lens, mv, axis]);
 
   useLayoutEffect(() => {
+    if (lens.current && layout.current.el && lens.current !== layout.current.el) again((n) => n + 1);
+  });
+
+  useLayoutEffect(() => {
     const root = container.current;
     const el = lens.current;
     if (!root || !el || typeof ResizeObserver === 'undefined') return;
+    if (layout.current.el !== el) layout.current = { w: 0, h: 0, shown: false, el };
 
     const place = (animate: boolean): void => {
       const target = activeKey == null
@@ -143,7 +150,7 @@ export function useGlideLens(
     if (target) watch(target);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey, axis, ...deps]);
+  }, [activeKey, axis, mounts, ...deps]);
 
   useEffect(() => () => anims.current.forEach((a) => a.stop()), []);
 }

@@ -200,6 +200,12 @@ function GeneralTab() {
 
           <div className="mt-6 text-xs font-semibold uppercase tracking-[0.18em] text-krypt-muted">Presence</div>
           <div className="divide-y divide-white/[0.06]">
+            <Row label="Start with the computer" hint="Kip waits in the tray after sign-in with little loaded. The kip command, automations, your phone and Discord work; the rest loads when you open it. Installed app only.">
+              <Toggle on={settings.openAtLogin} onChange={(v) => void save({ openAtLogin: v })} />
+            </Row>
+            <Row label="Keep running in the tray" hint="Closing the window hides it. Quit from the tray icon.">
+              <Toggle on={settings.keepInTray} onChange={(v) => void save({ keepInTray: v })} />
+            </Row>
             <Row label="Notifications" hint="A desktop notification when a thread finishes or needs you while Kip is in the background.">
               <Toggle on={settings.notifications} onChange={(v) => void save({ notifications: v })} />
             </Row>
@@ -440,7 +446,7 @@ function FailoverSection() {
     <>
       <div className="mt-6 text-xs font-semibold uppercase tracking-[0.18em] text-krypt-muted">When a model runs out</div>
       <div className="mt-1 text-xs leading-relaxed text-krypt-muted">
-        A thread that hits a usage limit, runs out of credits or finds its model overloaded moves to the first backup here and carries on. Each backup is tried once. Between Claude, model servers and free models the conversation itself moves. To or from another agent (Codex, Gemini CLI…) the new one is handed the conversation so far as a transcript, and earlier messages can no longer be rewound to; Kip, side chats, reviews and automation runs never move to another agent.
+        A thread that hits a usage limit, runs out of credits or finds its model overloaded moves to the first backup here that is not out too, and carries on. Each backup is tried once. Between Claude, model servers and free models the conversation itself moves. To or from another agent (Codex, Gemini CLI…) the new one is handed the conversation so far as a transcript, and earlier messages can no longer be rewound to; Kip, side chats, reviews and automation runs never move to another agent. The button in the thread's header goes back to the first model. When its reset time was known, your first message after it goes back by itself, unless the thread is on Auto or moved to or from an agent.
       </div>
       <div className="mt-2 space-y-1.5">
         {list.map((v, i) => (
@@ -499,7 +505,7 @@ function CliSection() {
   return (
     <>
       <div className="mt-6 text-xs font-semibold uppercase tracking-[0.18em] text-krypt-muted">Command line</div>
-      <Row label="The kip command" hint="Start, follow and read threads from a terminal or a script: kip new, kip wait, kip status. It can't answer approvals, and threads it starts get no more than your default permissions.">
+      <Row label="The kip command" hint="Type kip in a project's folder to chat with any AI you have on, or kip “fix the tests” for one job. kip help lists the rest. It can't answer approvals, and threads it starts get no more than your default permissions.">
         <Toggle on={on} onChange={(v) => void save({ cli: v })} />
       </Row>
       {on && st && (
@@ -520,7 +526,7 @@ function CliSection() {
                     .addToPath()
                     .then((n) => {
                       setSt(n);
-                      toast(n.onPath ? 'ok' : 'warn', n.onPath ? 'Added. Open a new terminal and run kip help.' : n.error ?? 'Could not add it.');
+                      toast(n.onPath ? 'ok' : 'warn', n.onPath ? 'Added. Open a new terminal and type kip.' : n.error ?? 'Could not add it.');
                     })
                     .finally(() => setBusy(false));
                 }}

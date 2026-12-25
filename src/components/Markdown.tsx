@@ -1,14 +1,15 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode, createContext, useContext } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, createContext, useContext } from 'react';
 import { Check, Copy } from 'lucide-react';
-import katex from 'katex';
-import 'katex/dist/katex.min.css';
 import { fileRef } from '@shared/filelink';
 import { FileName, useFileKnown } from '../lib/fileLinks';
 import { cls } from '../lib/format';
+import { flip } from '@shared/look';
+import { useLookNow } from '../lib/look';
 import { highlight } from '../lib/highlight';
-import { blocks, sameBlock, spans, type Block } from '../lib/markdown';
+import { read, sameBlock, spans, type Block, type Read } from '../lib/markdown';
 import { useThreadId } from '../lib/threadCtx';
 import { tidy } from '../lib/screen';
+import { once, useOnce } from '../lib/once';
 
 // Just enough Markdown for agent replies: headings, paragraphs, lists, task lists, tables,
 // quotes, **bold**, *italic*, `code`, links, code fences with syntax colours, LaTeX and
@@ -24,12 +25,18 @@ import { tidy } from '../lib/screen';
 
 // ── Math ────────────────────────────────────────────────────────────────────
 
+// Loaded the first time a formula shows up, like the diagrams below.
+const katexLib = once(() => import('katex').then((m) => m.default));
+const HAD_MATH = 'kip.math';
+/** For somebody whose threads have had formulas: ready before the next one, so it is not seen as written first. */
+export const warmMath = (): void => {
+  if (localStorage.getItem(HAD_MATH)) requestIdleCallback(() => void katexLib.load().catch(() => undefined));
+};
 const TEX_MAX = 8000;
 const texCache = new Map<string, string>();
 
 /** KaTeX markup for one formula, or '' when it is better shown as written. */
-function tex(src: string, display: boolean): string {
-  if (src.length > TEX_MAX) return '';
+function tex(katex: (typeof import('katex'))['default'], src: string, display: boolean): string {
   const key = (display ? 'd' : 'i') + src;
   let html = texCache.get(key);
   if (html === undefined) {
@@ -46,9 +53,20 @@ function tex(src: string, display: boolean): string {
 }
 
 function Tex({ src, display }: { src: string; display: boolean }) {
-  const html = tex(src, display);
+  const fits = src.length <= TEX_MAX;
+  // KaTeX was not here yet when this was first drawn.
+  const [came] = useState(() => !katexLib.now());
+  const katex = useOnce(katexLib, fits);
+  const html = fits && katex ? tex(katex, src, display) : '';
+  // It may be taller than what stood there: a transcript that is at its end stays there (Transcript.tsx).
+  const box = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!came || !html) return;
+    localStorage.setItem(HAD_MATH, '1');
+    box.current?.dispatchEvent(new Event('krypt:grew', { bubbles: true }));
+  }, [came, html]);
   if (!html) return <code className="font-mono text-[0.85em] text-white/70">{src}</code>;
-  return <span className={display ? 'md-math block overflow-x-auto overflow-y-hidden py-1' : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span ref={box} className={display ? 'md-math block overflow-x-auto overflow-y-hidden py-1' : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // ── Inline ──────────────────────────────────────────────────────────────────
@@ -155,7 +173,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 
 const BAR_BUTTON = 'flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold text-white/40 transition hover:bg-white/10 hover:text-white';
 
-function CopyButton({ text, className, bare }: { text: string; className?: string; /** The icon alone. */ bare?: boolean }) {
+export function CopyButton({ text, className, bare }: { text: string; className?: string; /** The icon alone. */ bare?: boolean }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -258,8 +276,9 @@ type MermaidApi = (typeof import('mermaid'))['default'];
 
 // Loaded the first time a diagram shows up: it is big, and most replies have none.
 let mermaidLib: Promise<MermaidApi> | null = null;
-function loadMermaid(): Promise<MermaidApi> {
-  mermaidLib ??= import('mermaid').then((m) => {
+function loadMermaid(light: boolean): Promise<MermaidApi> {
+  mermaidLib ??= import('mermaid').then((m) => m.default);
+  return mermaidLib.then((mermaid) => {
     const grey = ['#8791a6', '#8fa391', '#b0a280', '#a98d8d', '#86a0a6', '#9c93ad', '#a6a6ae', '#6f7480'];
     const scale: Record<string, string> = {};
     grey.forEach((c, i) => {
@@ -267,7 +286,53 @@ function loadMermaid(): Promise<MermaidApi> {
       scale[`cScale${i}`] = c;
       scale[`git${i}`] = c;
     });
-    m.default.initialize({
+    // On a light page every grey is turned over; the pie's own stay.
+    const paper = <T,>(v: T): T | string => (light && typeof v === 'string' && /^#[0-9a-f]{6}$/.test(v) ? flip(v) : v);
+    const vars = {
+      darkMode: !light,
+      fontFamily: '"Chakra Petch", Inter, system-ui, sans-serif',
+      fontSize: '13px',
+      background: '#0c0c0f',
+      primaryColor: '#1c1c21',
+      primaryTextColor: '#e4e4e7',
+      primaryBorderColor: '#4b4b55',
+      secondaryColor: '#232329',
+      secondaryTextColor: '#d4d4d8',
+      secondaryBorderColor: '#4b4b55',
+      tertiaryColor: '#151519',
+      tertiaryTextColor: '#d4d4d8',
+      tertiaryBorderColor: '#3a3a42',
+      lineColor: '#8a8a94',
+      textColor: '#d4d4d8',
+      mainBkg: '#1c1c21',
+      nodeBorder: '#4b4b55',
+      clusterBkg: '#121216',
+      clusterBorder: '#34343c',
+      titleColor: '#e4e4e7',
+      edgeLabelBackground: '#0c0c0f',
+      noteBkgColor: '#24242a',
+      noteTextColor: '#e4e4e7',
+      noteBorderColor: '#4b4b55',
+      actorBkg: '#1c1c21',
+      actorBorder: '#4b4b55',
+      actorTextColor: '#e4e4e7',
+      actorLineColor: '#5a5a64',
+      signalColor: '#8a8a94',
+      signalTextColor: '#d4d4d8',
+      labelBoxBkgColor: '#1c1c21',
+      labelBoxBorderColor: '#4b4b55',
+      labelTextColor: '#e4e4e7',
+      loopTextColor: '#d4d4d8',
+      activationBkgColor: '#2a2a31',
+      activationBorderColor: '#5a5a64',
+      sequenceNumberColor: '#0c0c0f',
+      pieStrokeColor: '#0c0c0f',
+      pieOuterStrokeColor: '#34343c',
+      pieTitleTextColor: '#e4e4e7',
+      pieSectionTextColor: '#0c0c0f',
+      pieLegendTextColor: '#d4d4d8',
+    };
+    mermaid.initialize({
       startOnLoad: false,
       // strict: no script, no click handlers, labels are sanitized.
       securityLevel: 'strict',
@@ -275,72 +340,28 @@ function loadMermaid(): Promise<MermaidApi> {
       logLevel: 'fatal',
       fontFamily: '"Chakra Petch", Inter, system-ui, sans-serif',
       theme: 'base',
-      themeVariables: {
-        darkMode: true,
-        fontFamily: '"Chakra Petch", Inter, system-ui, sans-serif',
-        fontSize: '13px',
-        background: '#0c0c0f',
-        primaryColor: '#1c1c21',
-        primaryTextColor: '#e4e4e7',
-        primaryBorderColor: '#4b4b55',
-        secondaryColor: '#232329',
-        secondaryTextColor: '#d4d4d8',
-        secondaryBorderColor: '#4b4b55',
-        tertiaryColor: '#151519',
-        tertiaryTextColor: '#d4d4d8',
-        tertiaryBorderColor: '#3a3a42',
-        lineColor: '#8a8a94',
-        textColor: '#d4d4d8',
-        mainBkg: '#1c1c21',
-        nodeBorder: '#4b4b55',
-        clusterBkg: '#121216',
-        clusterBorder: '#34343c',
-        titleColor: '#e4e4e7',
-        edgeLabelBackground: '#0c0c0f',
-        noteBkgColor: '#24242a',
-        noteTextColor: '#e4e4e7',
-        noteBorderColor: '#4b4b55',
-        actorBkg: '#1c1c21',
-        actorBorder: '#4b4b55',
-        actorTextColor: '#e4e4e7',
-        actorLineColor: '#5a5a64',
-        signalColor: '#8a8a94',
-        signalTextColor: '#d4d4d8',
-        labelBoxBkgColor: '#1c1c21',
-        labelBoxBorderColor: '#4b4b55',
-        labelTextColor: '#e4e4e7',
-        loopTextColor: '#d4d4d8',
-        activationBkgColor: '#2a2a31',
-        activationBorderColor: '#5a5a64',
-        sequenceNumberColor: '#0c0c0f',
-        pieStrokeColor: '#0c0c0f',
-        pieOuterStrokeColor: '#34343c',
-        pieTitleTextColor: '#e4e4e7',
-        pieSectionTextColor: '#0c0c0f',
-        pieLegendTextColor: '#d4d4d8',
-        ...scale,
-      },
+      themeVariables: { ...Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, paper(v)])), ...scale },
     });
-    return m.default;
+    return mermaid;
   });
-  return mermaidLib;
 }
 
 // A finished diagram by its source: drawing it again (another thread and back) costs nothing.
 const drawn = new Map<string, Promise<Drawn>>();
 let drawSeq = 0;
 
-function draw(code: string): Promise<Drawn> {
-  const had = drawn.get(code);
+function draw(code: string, light: boolean): Promise<Drawn> {
+  const key = `${light}|${code}`;
+  const had = drawn.get(key);
   if (had) return had;
   const job = (async (): Promise<Drawn> => {
     let mermaid: MermaidApi;
     try {
-      mermaid = await loadMermaid();
+      mermaid = await loadMermaid(light);
     } catch (e) {
       // The renderer itself did not load: try again next time, for this diagram too.
       mermaidLib = null;
-      drawn.delete(code);
+      drawn.delete(key);
       return { error: `The diagram renderer did not load. ${e instanceof Error ? e.message : String(e)}` };
     }
     const id = `krypt-mermaid-${++drawSeq}`;
@@ -355,7 +376,7 @@ function draw(code: string): Promise<Drawn> {
     }
   })();
   if (drawn.size >= 40) drawn.delete(drawn.keys().next().value as string);
-  drawn.set(code, job);
+  drawn.set(key, job);
   return job;
 }
 
@@ -363,18 +384,24 @@ function draw(code: string): Promise<Drawn> {
 function MermaidBlock({ code }: { code: string }) {
   const [state, setState] = useState<Drawn | null>(null);
   const [source, setSource] = useState(false);
+  const light = useLookNow((s) => s.light);
   useEffect(() => {
     let live = true;
     setState(null);
-    void draw(code).then((d) => live && setState(d));
+    void draw(code, light).then((d) => live && setState(d));
     return () => {
       live = false;
     };
-  }, [code]);
+  }, [code, light]);
   const svg = state && 'svg' in state ? state.svg : null;
+  // It came in after the words around it: a transcript that is at its end stays there (Transcript.tsx).
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (svg !== null) box.current?.dispatchEvent(new Event('krypt:grew', { bubbles: true }));
+  }, [svg]);
   const error = state && 'error' in state ? state.error : null;
   return (
-    <div className={FRAME}>
+    <div ref={box} className={FRAME}>
       <Bar label={state === null ? 'mermaid · drawing' : 'mermaid'}>
         {svg !== null && (
           <button onClick={() => setSource(!source)} aria-pressed={source} title={source ? 'Back to the diagram' : 'Show what it was drawn from'} className={cls(BAR_BUTTON, source && 'bg-white/10 text-white')}>
@@ -470,7 +497,8 @@ const BlockView = memo(
 
 export const Markdown = memo(function Markdown({ source }: { source: string }) {
   // streamer mode writes the home folder as ~ (tidy returns the text itself when the mode is off).
-  const list = useMemo(() => blocks(tidy(source)), [source]);
+  const was = useRef<Read | null>(null);
+  const { list } = useMemo(() => (was.current = read(tidy(source), was.current)), [source]);
   return (
     <div className="min-w-0 text-sm">
       {list.map((b, i) => (

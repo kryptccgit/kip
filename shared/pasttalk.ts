@@ -60,3 +60,28 @@ export const startedHere = (first: string): boolean =>
 /** What a tool wrote in the person's name: instructions, environment, command output. Not something they said. */
 export const isBookkeeping = (t: string): boolean =>
   /^\s*<(?:command-name|command-message|local-command-stdout|local-command-stderr|system-reminder|bash-input|bash-stdout|environment_context|user_instructions|permissions|turn_aborted|session_context|INSTRUCTIONS|recommended_plugins|skill)/.test(t) || /^(?:Caveat: The messages below were generated|# AGENTS\.md instructions|This is the Gemini CLI)/.test(t);
+
+/**
+ * The gist of a conversation, to carry into another: how it began, what the person asked after that, and how it ended.
+ * Cut out of what was said, not written by a model.
+ */
+export function gistOf(said: Said[], max = 9000): string {
+  const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+  const one = (t: string, n: number): string => cut(t.replace(/\s+/g, ' ').trim(), n);
+  const first = said.findIndex((s) => s.role === 'user');
+  const end = said.slice(Math.max(first + 1, said.length - 4));
+  const between = said.slice(first + 1, said.length - end.length).filter((s) => s.role === 'user');
+  const head = first < 0 ? '' : `It began with:\n${cut(said[first].text.trim(), Math.floor(max / 5))}`;
+  const room = Math.floor((max * 3) / 5 / Math.max(1, end.length));
+  const tail = end.length ? `How it ended:\n${end.map((s) => `${s.role === 'user' ? 'Person' : 'Agent'}: ${cut(s.text.trim(), room)}`).join('\n\n')}` : '';
+  // The later asks fill what is left, newest kept.
+  let left = max - head.length - tail.length - 60;
+  const asks: string[] = [];
+  for (const s of [...between].reverse()) {
+    const l = `- ${one(s.text, 240)}`;
+    if (l.length + 1 > left) break;
+    left -= l.length + 1;
+    asks.unshift(l);
+  }
+  return [head, asks.length ? `Then the person asked:\n${asks.join('\n')}` : '', tail].filter(Boolean).join('\n\n');
+}

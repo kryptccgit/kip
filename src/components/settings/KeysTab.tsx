@@ -55,7 +55,7 @@ export function KeysTab() {
     };
   }, [waiting, keys, save, mac]);
 
-  const changed = KEY_ACTIONS.filter((a) => bindingOf(a.id, keys) !== a.combo).length;
+  const changed = KEY_ACTIONS.filter((a) => bindingOf(a.id, keys) && bindingOf(a.id, keys) !== a.combo).length;
   const clashing = KEY_ACTIONS.filter((a) => conflictsOf(a.id, keys).length > 0).length;
   // On a Mac these are Cmd, which no shell reads.
   const shells = mac ? [] : KEY_ACTIONS.filter((a) => shellKeeps(a.id, keys)).map((a) => bindingOf(a.id, keys));
@@ -88,7 +88,8 @@ export function KeysTab() {
           <div className="divide-y divide-white/[0.06]">
             {KEY_ACTIONS.filter((a) => a.group === g.id).map((a) => {
               const combo = bindingOf(a.id, keys);
-              const mine = combo !== a.combo;
+              // Empty: a new default whose combination the person already uses for something else.
+              const mine = !!combo && combo !== a.combo;
               const clash = conflictsOf(a.id, keys);
               const on = waiting === a.id;
               return (
@@ -119,10 +120,11 @@ export function KeysTab() {
                           on ? 'border-white/40 bg-white/[0.08] text-white' : clash.length ? 'border-amber-400/40 bg-amber-500/10 text-amber-100' : 'krypt-btn-ghost text-white/90',
                         )}
                       >
-                        {on ? 'Press keys…' : showCombo(combo, mac)}
+                        {on ? 'Press keys…' : combo ? showCombo(combo, mac) : 'None'}
                       </button>
                     </div>
                     {clash.length > 0 && <div className="max-w-[260px] text-right text-[11px] text-amber-200/90">Also on: {clash.join(', ')}</div>}
+                    {!combo && <div className="max-w-[260px] text-right text-[11px] text-white/45">You use {showCombo(a.combo, mac)} for something else</div>}
                     {problem?.id === a.id && <div className="max-w-[260px] text-right text-[11px] text-rose-200/90">{problem.text}</div>}
                   </div>
                 </Row>

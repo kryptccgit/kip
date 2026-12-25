@@ -176,7 +176,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   strikes.delete(ip);
   try {
     // What the phone may do with threads (Settings, Phone): a line each, read them, or read, message and stop them.
-    const reach = store.settings().phoneThreads ?? 'read';
+    const reach = store.settings().phoneThreads ?? 'full';
     if (req.method === 'GET' && url.pathname === '/api/state') return json(200, { ...deps.view(), reach });
     if (req.method === 'GET' && url.pathname === '/api/thread') {
       if (reach === 'off') return json(403, { error: 'Reading threads from the phone is off in Kip Agent.' });

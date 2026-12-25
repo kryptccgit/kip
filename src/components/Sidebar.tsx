@@ -1,17 +1,23 @@
-import { useEffect, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent } from 'react';
-import { Brain, EyeOff, Activity, AlarmClock, AlarmClockOff, Archive, ArchiveRestore, Bot, Check, ChevronDown, ChevronRight, Columns2, Cpu, Folder, FolderOpen, FolderPlus, GitBranch, GitBranchPlus, Globe, History, Home, KanbanSquare, Layers, type LucideIcon, MessageSquarePlus, MoreHorizontal, NotebookPen, Pin, PinOff, Plug, Puzzle, Search, Settings, Trash2, Workflow, Zap } from 'lucide-react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentType, type CSSProperties, type Dispatch, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { createPortal } from 'react-dom';
+import { Brain, Activity, AlarmClock, AlarmClockOff, Archive, ArchiveRestore, Bot, Check, ChevronDown, ChevronRight, Columns2, Cpu, Folder, FolderOpen, FolderPlus, GitBranch, GitBranchPlus, Globe, History, Home, KanbanSquare, Layers, type LucideIcon, MessageSquarePlus, MoreHorizontal, NotebookPen, PanelLeft, PanelRight, PenLine, Pin, PinOff, Plug, Puzzle, Plus, Search, Settings, SlidersHorizontal, Trash2, Workflow, Zap } from 'lucide-react';
 import { nameOf, pctOf, Ring, serviceOf, whenOf } from './LimitRing';
 import { KIP_NAME, KIP_ROLE } from '@shared/kipsay';
 import { KIP, type LimitInfo, type ThreadMeta, type ThreadOrganise } from '@shared/types';
 import { KipFace } from '../kip/Kip';
 import { useSimple } from '../lib/simple';
+import { wearProfile } from '../lib/customKeys';
+import { startFrom } from '@shared/profilePresets';
 import { useApp } from '../state/store';
-import { useBrain } from './BrainPage';
+import { useBrain } from '../lib/brainView';
+import { BarBackdrop } from './backdrops/BarBackdrop';
 import { PlateIcon } from './PlateIcon';
 import { MonitorSmartphone, RefreshCcwDot } from 'lucide-react';
 import { RAIL_IDS, railSplit, railToggle, type RailId } from '../lib/rail';
 import { repingDot, useRepings } from '../lib/repings';
+import { notesOf, outTitle } from '../lib/waitText';
 import { cls, timeAgo } from '../lib/format';
+import { goesAlong } from '../lib/hold';
 import { keyLabel } from '../lib/keys';
 import { isSnoozed, snoozeChoices, wakesAt } from '../lib/snooze';
 import { MENU_HEAD, MENU_ITEM, PopMenu } from './PopMenu';
@@ -22,6 +28,10 @@ import { useGlideLens } from './glass/useGlideLens';
 import { ResizeHandle, usePanelSize } from './Resize';
 import { ConfirmDelete } from './ui';
 import { DISCORD, SITE } from '../lib/links';
+import { badgeInk } from '../lib/badge';
+import { profilesOf, type SidePart } from '@shared/profile';
+import { useSideList, useShell } from '../lib/shell';
+import { RAIL, listTop, railMenuAt, railPlace, sideChunks, listAway, underButtons, windowInsets, type RailPlace, type SideChunk } from '../lib/shellLayout';
 
 /** Kip: the agent who starts and watches the other threads. His conversations sit here, not under a project. */
 
@@ -51,6 +61,14 @@ function rowKeys(open: () => void): { role: 'button'; tabIndex: number; 'data-th
 /** Gone from a thread's row while it asks "Delete?": with them the answers ran past the sidebar's edge. */
 const ASKING = 'group-has-[[data-asking]]/t:!hidden';
 
+/** What was folded and opened in the list, for when it is drawn again: hidden, it is not in the page at all. */
+const keptState = goesAlong<unknown>('sidebar');
+function useKept<T>(name: string, first: () => T): [T, Dispatch<SetStateAction<T>>] {
+  const [v, set] = useState<T>(() => (keptState.has(name) ? (keptState.get(name) as T) : first()));
+  useEffect(() => void keptState.set(name, v), [name, v]);
+  return [v, set];
+}
+
 function KipEntry() {
   const active = useApp((s) => s.activeThreadId);
   const threads = useApp((s) => s.threads);
@@ -58,7 +76,7 @@ function KipEntry() {
   const openKip = useApp((s) => s.openKip);
   const select = useApp((s) => s.selectThread);
   const remove = useApp((s) => s.removeThread);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useKept('kip', () => false);
   const mine = threads.filter((t) => t.projectId === KIP && !t.side).sort((a, b) => b.updatedAt - a.updatedAt);
   const busy = mine.some((t) => running[t.id]);
   const on = mine.some((t) => t.id === active);
@@ -66,7 +84,7 @@ function KipEntry() {
   return (
     <div className="px-3 pb-4">
       <div data-tour="kip" className={cls('group flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition', on ? 'bg-white/[0.07] text-white' : 'text-white/85 hover:bg-white/[0.045]')}>
-        <button onClick={() => void openKip()} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title="Talk to Kip">
+        <button data-pick onClick={() => void openKip()} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" title="Talk to Kip">
           <KipFace busy={busy} />
           <span className="min-w-0">
             <span className="flex items-center gap-1.5 text-[13px] font-semibold leading-tight">
@@ -108,15 +126,6 @@ function DiscordIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
       <path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.4 18.4 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18.1a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.7ZM8.3 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm7.4 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z" />
-    </svg>
-  );
-}
-
-const X_URL = 'https://x.com/yuhgoslavia';
-function XIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
-      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
     </svg>
   );
 }
@@ -228,7 +237,77 @@ function ThreadMenu({ t, folders, onScreen, onClose }: { t: ThreadMeta; folders:
   );
 }
 
-/** Threads a project lists before "Show older": the newest, outside pins and folders. */
+type RowMenu = { tid: string; rect: DOMRect } | null;
+
+/**
+ * A thread's row. Memoized: a change in one thread draws that row alone. Its buttons show under the pointer only, so they
+ * are made when it first comes by: three hundred threads would keep some six thousand elements nobody sees.
+ */
+const ThreadRow = memo(function ThreadRow({ t, on, busy, asks, when, menu, setMenu, scratch }: { t: ThreadMeta; on: boolean; busy: boolean; asks: boolean; when: string; menu: boolean; setMenu: Dispatch<SetStateAction<RowMenu>>; scratch: boolean }) {
+  const [near, setNear] = useState(false);
+  const unread = !!t.unread && !on;
+  return (
+    <div
+      data-glass-key={t.id}
+      onMouseEnter={() => setNear(true)}
+      onClick={() => void useApp.getState().selectThread(t.id)}
+      {...rowKeys(() => void useApp.getState().selectThread(t.id))}
+      className={cls(
+        'group/t relative z-[1] flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition',
+        on ? 'text-white' : unread ? 'text-white/90 hover:bg-white/[0.045] hover:text-white' : 'text-krypt-muted hover:bg-white/[0.045] hover:text-white',
+      )}
+    >
+      {asks ? (
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="Needs you: an approval, a question or a plan is waiting" />
+      ) : busy ? (
+        <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-krypt-purple" title={unread ? 'Working. Something new since you last looked.' : 'Working'} />
+      ) : unread ? (
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white" title="Unread: it finished, failed or needs you since you last looked" />
+      ) : (
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/15" />
+      )}
+      <span className={cls('min-w-0 flex-1 truncate', unread && 'font-semibold')}>{t.title}</span>
+      {t.worktree && <span className={ASKING} title={`Worktree: ${t.worktree.branch}`}><GitBranch className="h-3 w-3 shrink-0 text-violet-300/60" /></span>}
+      {t.pinned && <Pin className={cls('h-3 w-3 shrink-0 text-white/35 group-hover/t:hidden', ASKING)} />}
+      <span className={cls('shrink-0 font-mono text-[10px] text-white/30 group-hover/t:hidden', ASKING)}>{when}</span>
+      {(near || menu) && (
+        <>
+          <button
+            onClick={(e) => { e.stopPropagation(); void useApp.getState().pinThread(t.id, !t.pinned); }}
+            title={t.pinned ? 'Unpin' : 'Pin to the top'}
+            className={cls('hidden shrink-0 rounded p-0.5 text-white/40 hover:text-white group-hover/t:block', ASKING)}
+          >
+            {t.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); void useApp.getState().settleThread(t.id); }}
+            title="Settle: done with it. Out of the list, its worktree cleaned up. A new message brings it back."
+            className={cls('hidden shrink-0 rounded p-0.5 text-white/40 hover:text-emerald-300 group-hover/t:block', ASKING)}
+          >
+            <Archive className="h-3 w-3" />
+          </button>
+          <button
+            data-menu-anchor
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenu((m) => (m?.tid === t.id ? null : { tid: t.id, rect }));
+            }}
+            title="Snooze, move to a folder"
+            className={cls('shrink-0 rounded p-0.5 text-white/40 hover:text-white group-hover/t:block', menu ? 'block text-white' : 'hidden', ASKING)}
+          >
+            <MoreHorizontal className="h-3 w-3" />
+          </button>
+          <ConfirmDelete stop onConfirm={() => void useApp.getState().removeThread(t.id)} title="Delete thread" question={scratch ? 'Delete with folder?' : undefined} className="hidden shrink-0 rounded p-0.5 text-white/40 hover:text-rose-300 group-hover/t:block">
+            <Trash2 className="h-3 w-3" />
+          </ConfirmDelete>
+        </>
+      )}
+    </div>
+  );
+});
+
+/** Threads a project, or Scratch, lists before "Show older": the newest, outside pins and folders. */
 const RECENT = 12;
 
 /** Usage at a glance: a ring per service (Claude's plan, then other agents' and services' own readings), then any service that is out, a free one resting, or the spending ceiling. */
@@ -249,15 +328,15 @@ function Limits({ list }: { list: LimitInfo[] }) {
     if (id && (l.utilization != null || l.value || l.used || l.status !== 'allowed')) services.set(id, [...(services.get(id) ?? []), l]);
   }
   // Out of credit, a free service resting, the spending ceiling: said in words, with when it ends.
-  const notes = list.filter((l) => /^(out|cap|free):/.test(l.type ?? ''));
+  const notes = notesOf(list);
   if (!services.size && !notes.length) return null;
   return (
     <div className="max-h-[38vh] overflow-y-auto px-1" data-limits>
       <svg width="0" height="0" className="absolute" aria-hidden>
         <defs>
           <linearGradient id="krypt-ring" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#8b5cf6" />
-            <stop offset="100%" stopColor="#ec4899" />
+            <stop offset="0%" style={{ stopColor: 'rgb(var(--k-ring))' }} />
+            <stop offset="100%" style={{ stopColor: 'rgb(var(--k-a3))' }} />
           </linearGradient>
         </defs>
       </svg>
@@ -274,8 +353,8 @@ function Limits({ list }: { list: LimitInfo[] }) {
         const pct = pctOf(l);
         const reset = whenOf(l.resetsAt);
         const title = [
-          out ? `${l.name}: ${l.why || 'out'}. Unattended work waits; your own messages still go.` : free ? `${l.name}: ${l.why}. The free router uses the next model until then.` : `${l.name}: ${l.why}. Set in Settings, Rules. Once reached, work that starts by itself waits; your own messages still go.`,
-          reset ? `${out || free ? 'Until' : 'Resets'} ${reset}` : '',
+          out ? outTitle(l) : free ? `${l.name}: ${l.why}. The free router uses the next model until then.` : `${l.name}: ${l.why}. Set in Settings, Rules. Once reached, work that starts by itself waits; your own messages still go.`,
+          reset ? `${out || free ? 'Until' : 'Resets'} ${l.guess ? 'about ' : ''}${reset}` : '',
         ]
           .filter(Boolean)
           .join('\n');
@@ -285,7 +364,7 @@ function Limits({ list }: { list: LimitInfo[] }) {
               <span className="min-w-0 truncate">{l.name}</span>
               <span className="shrink-0 font-mono">{out ? 'out' : free ? 'resting' : l.status === 'rejected' ? 'reached' : pct != null ? `${pct}%` : 'near'}</span>
             </div>
-            {reset && <div className="text-[10px] text-white/30">{out || free ? 'until' : 'resets'} {reset}</div>}
+            {reset && <div className="text-[10px] text-white/30">{out || free ? 'until' : 'resets'} {l.guess ? 'about ' : ''}{reset}</div>}
           </div>
         );
       })}
@@ -293,9 +372,126 @@ function Limits({ list }: { list: LimitInfo[] }) {
   );
 }
 
-export function Sidebar() {
+/**
+ * The list while the sidebar is hidden: it slides over the page, beside the icons, when the pointer rests at the window's
+ * left edge or the bar's Threads button is pressed, and goes when the pointer leaves it, on Esc, or once something in it
+ * was opened. Portaled to body: behind the main pane in the page, the drag zones there would take its clicks.
+ */
+function SlideList({ place, width, children }: { place: RailPlace; width: number; children: ReactNode }) {
+  const open = useSideList((s) => s.open);
+  const show = useSideList((s) => s.show);
+  const box = useRef<HTMLDivElement>(null);
+  // In the page only while it shows, until it has slid away, and once the pointer is where it opens it (so it is there
+  // when it slides in).
+  const [ready, setReady] = useState(false);
+  /** The bar's Threads button slides it in too. A sidebar with a side it puts back for good. */
+  const slides = useShell().sidebar === 'hidden';
+  // What was opened stands behind it now.
+  const at = useApp((s) => `${s.activeThreadId} ${s.showSettings} ${s.showPlugins} ${s.showAutomations} ${s.showBrain} ${s.showBoard} ${s.showImport} ${s.editHome}`);
+  useEffect(() => show(false), [at, show]);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const stop = (): void => {
+      clearTimeout(t);
+      t = undefined;
+    };
+    if (!open) {
+      let gone: ReturnType<typeof setTimeout> | undefined;
+      const get = (near: boolean): void => {
+        if (near) {
+          clearTimeout(gone);
+          gone = undefined;
+          setReady(true);
+        } else gone ??= setTimeout(() => setReady(false), 200);
+      };
+      get(false);
+      // A short rest at the edge, not a pointer on its way out of the window.
+      const edge = (e: globalThis.MouseEvent): void => {
+        get(e.clientX <= 3 || (slides && e.target instanceof Element && !!e.target.closest('[data-rail="list"]')));
+        if (e.clientX > 3 || e.buttons || useApp.getState().editHome || document.querySelector('[role="dialog"][aria-modal="true"]')) return stop();
+        t ??= setTimeout(() => show(true), 140);
+      };
+      window.addEventListener('mousemove', edge);
+      document.documentElement.addEventListener('mouseleave', stop);
+      return () => {
+        stop();
+        clearTimeout(gone);
+        window.removeEventListener('mousemove', edge);
+        document.documentElement.removeEventListener('mouseleave', stop);
+      };
+    }
+    setReady(true);
+    // Its own menus are portaled too, and count as part of it.
+    const inside = (n: EventTarget | null): boolean => n instanceof Element && !!n.closest('[data-side-list], [data-rail-bar], [role="menu"]');
+    // Opened from the keyboard, it does not go because the mouse was somewhere else.
+    let been = false;
+    const leave = (): void => {
+      if (!been) return;
+      t ??= setTimeout(() => {
+        t = undefined;
+        if (!document.querySelector('[role="menu"], [data-side-list]:hover, [data-rail-bar]:hover')) show(false);
+      }, 280);
+    };
+    const move = (e: globalThis.MouseEvent): void => {
+      if (e.buttons) return;
+      if (inside(e.target)) {
+        been = true;
+        stop();
+      } else leave();
+    };
+    const away = (e: Event): void => {
+      if (e.target instanceof Element && !inside(e.target)) show(false);
+    };
+    const key = (e: globalThis.KeyboardEvent): void => {
+      // A menu or a dialog in front of it goes first.
+      if (e.key !== 'Escape' || document.querySelector('[role="menu"], [role="dialog"][aria-modal="true"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (box.current?.contains(document.activeElement)) document.querySelector<HTMLElement>('[data-rail="list"]')?.focus();
+      show(false);
+    };
+    window.addEventListener('mousemove', move);
+    document.documentElement.addEventListener('mouseleave', leave);
+    window.addEventListener('mousedown', away, true);
+    window.addEventListener('focusin', away);
+    window.addEventListener('keydown', key, true);
+    if (useSideList.getState().keys) box.current?.querySelector<HTMLElement>('button')?.focus();
+    return () => {
+      stop();
+      window.removeEventListener('mousemove', move);
+      document.documentElement.removeEventListener('mouseleave', leave);
+      window.removeEventListener('mousedown', away, true);
+      window.removeEventListener('focusin', away);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [open, show, slides]);
+  const picks = (n: EventTarget): boolean => n instanceof Element && !!n.closest('[data-thread-row], [data-pick]');
+  const outer: CSSProperties = { left: place === 'left' ? RAIL : 0, top: place === 'top' ? RAIL : 0, bottom: place === 'bottom' ? RAIL : 0, width };
+  return createPortal(
+    <div
+      ref={box}
+      id="side-list"
+      data-side-list
+      // Out of sight it must not cut a hole in the page's drag zones either.
+      style={{ ...outer, ...(!open && ({ WebkitAppRegion: 'none' } as CSSProperties)) }}
+      onClick={(e) => picks(e.target) && show(false)}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.target as Element).matches('[data-thread-row]') && show(false)}
+      className={cls('fixed z-[50] overflow-hidden', open ? 'visible' : 'invisible [transition:visibility_0s_160ms]')}
+    >
+      <GlassPanel preset="chrome" tint={GLASS_TINTS.chrome} style={{ width }} className={cls('relative isolate h-full border-r border-white/[0.06] transition-transform duration-150 ease-out', !open && '-translate-x-full')}>
+        <BarBackdrop />
+        {(open || ready) && children}
+      </GlassPanel>
+    </div>,
+    document.body,
+  );
+}
+
+/** All of the sidebar but the icons: the person's threads, with the parts over and under them. */
+function SideContent() {
   const simple = useSimple();
-  const [width, setWidth, resetWidth] = usePanelSize('sidebar', 268);
+  const shell = useShell();
+  const { above, below, first } = sideChunks(shell.side);
   const everyProject = useApp((s) => s.projects);
   // Scratch chats are listed on their own, above the projects, until the person keeps one.
   const projects = everyProject.filter((p) => !p.scratch);
@@ -308,13 +504,11 @@ export function Sidebar() {
   const addProject = useApp((s) => s.addProject);
   const removeProject = useApp((s) => s.removeProject);
   const removeThread = useApp((s) => s.removeThread);
-  const pinThread = useApp((s) => s.pinThread);
   const newWorktreeThread = useApp((s) => s.newWorktreeThread);
   const limits = useApp((s) => s.limits);
   const version = useApp((s) => s.version);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [showSettled, setShowSettled] = useState<Record<string, boolean>>({});
-  const settleThread = useApp((s) => s.settleThread);
+  const [collapsed, setCollapsed] = useKept<Record<string, boolean>>('collapsed', () => ({}));
+  const [showSettled, setShowSettled] = useKept<Record<string, boolean>>('settled', () => ({}));
   const unsettleThread = useApp((s) => s.unsettleThread);
   const [menu, setMenu] = useState<string | null>(null);
   /** The project whose Remove is asking for a yes. */
@@ -337,15 +531,20 @@ export function Sidebar() {
       }
       return next;
     });
-  const [showSnoozed, setShowSnoozed] = useState<Record<string, boolean>>({});
+  const [showSnoozed, setShowSnoozed] = useKept<Record<string, boolean>>('snoozed', () => ({}));
   // A long project list draws its newest threads only: hundreds of rows cost the window memory and every update.
-  const [showOlder, setShowOlder] = useState<Record<string, boolean>>({});
+  const [showOlder, setShowOlder] = useKept<Record<string, boolean>>('older', () => ({}));
   /** The thread whose menu is open, and where its button is. */
-  const [threadMenu, setThreadMenu] = useState<{ tid: string; rect: DOMRect } | null>(null);
+  const [threadMenu, setThreadMenu] = useState<RowMenu>(null);
   const snoozeTick = useSnoozeClock(threads);
   const now = Date.now();
 
   const navRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = navRef.current!;
+    nav.scrollTop = (keptState.get('scroll') as number | undefined) ?? 0;
+    return () => void keptState.set('scroll', nav.scrollTop);
+  }, []);
   const pillRef = useRef<HTMLDivElement | null>(null);
   // Threads re-sort as they get activity: the lens follows the active row when the order changes.
   // A folder or a snooze moves a row too.
@@ -356,103 +555,102 @@ export function Sidebar() {
 
   const menuThread = threadMenu ? threads.find((t) => t.id === threadMenu.tid) : undefined;
   /** A thread's row in a project's list: loose, or inside a folder. */
-  const threadRow = (t: ThreadMeta): JSX.Element => {
-    const on = t.id === active;
-    const unread = !!t.unread && !on;
+  const threadRow = (t: ThreadMeta): JSX.Element => (
+    <ThreadRow
+      key={t.id}
+      t={t}
+      on={t.id === active}
+      busy={!!running[t.id]}
+      asks={!!needs[t.id]}
+      when={timeAgo(new Date(t.updatedAt).toISOString())}
+      menu={threadMenu?.tid === t.id}
+      setMenu={setThreadMenu}
+      scratch={scratchIds.has(t.projectId)}
+    />
+  );
+
+  /** The newest threads of a list, and any older one that is working or open, in their places. The rest wait behind a button, which older unread ones mark. */
+  const newest = (key: string, rest: ThreadMeta[]): ReactNode => {
+    if (rest.length <= RECENT + 3) return rest.map(threadRow);
+    const all = !!showOlder[key];
+    const shown = all ? rest : rest.filter((t, i) => i < RECENT || running[t.id] || t.id === active);
+    const hiddenUnread = !all && rest.some((t) => t.unread && !shown.includes(t));
     return (
-      <div
-        key={t.id}
-        data-glass-key={t.id}
-        onClick={() => void select(t.id)}
-        {...rowKeys(() => void select(t.id))}
-        className={cls(
-          'group/t relative z-[1] flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition',
-          on ? 'text-white' : unread ? 'text-white/90 hover:bg-white/[0.045] hover:text-white' : 'text-krypt-muted hover:bg-white/[0.045] hover:text-white',
-        )}
-      >
-        {needs[t.id] ? (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="Needs you: an approval, a question or a plan is waiting" />
-        ) : running[t.id] ? (
-          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-krypt-purple" title={unread ? 'Working. Something new since you last looked.' : 'Working'} />
-        ) : unread ? (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white" title="Unread: it finished, failed or needs you since you last looked" />
-        ) : (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/15" />
-        )}
-        <span className={cls('min-w-0 flex-1 truncate', unread && 'font-semibold')}>{t.title}</span>
-        {t.worktree && <span className={ASKING} title={`Worktree: ${t.worktree.branch}`}><GitBranch className="h-3 w-3 shrink-0 text-violet-300/60" /></span>}
-        {t.pinned && <Pin className={cls('h-3 w-3 shrink-0 text-white/35 group-hover/t:hidden', ASKING)} />}
-        <span className={cls('shrink-0 font-mono text-[10px] text-white/30 group-hover/t:hidden', ASKING)}>{timeAgo(new Date(t.updatedAt).toISOString())}</span>
-        <button
-          onClick={(e) => { e.stopPropagation(); void pinThread(t.id, !t.pinned); }}
-          title={t.pinned ? 'Unpin' : 'Pin to the top'}
-          className={cls('hidden shrink-0 rounded p-0.5 text-white/40 hover:text-white group-hover/t:block', ASKING)}
-        >
-          {t.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+      <>
+        {shown.map(threadRow)}
+        <button onClick={() => setShowOlder((v) => ({ ...v, [key]: !all }))} className="flex w-full items-center gap-1.5 px-2.5 py-1 text-left text-[11px] text-white/35 hover:text-white/70">
+          {all ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />} {all ? 'Show fewer' : `Show ${rest.length - shown.length} older`}
+          {hiddenUnread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/70" title="Unread threads among them" />}
         </button>
-        <button
-          onClick={(e) => { e.stopPropagation(); void settleThread(t.id); }}
-          title="Settle: done with it. Out of the list, its worktree cleaned up. A new message brings it back."
-          className={cls('hidden shrink-0 rounded p-0.5 text-white/40 hover:text-emerald-300 group-hover/t:block', ASKING)}
-        >
-          <Archive className="h-3 w-3" />
-        </button>
-        <button
-          data-menu-anchor
-          onClick={(e) => {
-            e.stopPropagation();
-            const rect = e.currentTarget.getBoundingClientRect();
-            setThreadMenu((m) => (m?.tid === t.id ? null : { tid: t.id, rect }));
-          }}
-          title="Snooze, move to a folder"
-          className={cls('shrink-0 rounded p-0.5 text-white/40 hover:text-white group-hover/t:block', threadMenu?.tid === t.id ? 'block text-white' : 'hidden', ASKING)}
-        >
-          <MoreHorizontal className="h-3 w-3" />
-        </button>
-        <ConfirmDelete stop onConfirm={() => void removeThread(t.id)} title="Delete thread" question={scratchIds.has(t.projectId) ? 'Delete with folder?' : undefined} className="hidden shrink-0 rounded p-0.5 text-white/40 hover:text-rose-300 group-hover/t:block">
-          <Trash2 className="h-3 w-3" />
-        </ConfirmDelete>
-      </div>
+      </>
     );
   };
 
   const activePid = threads.find((t) => t.id === active)?.projectId;
   const activeProject = activePid && activePid !== KIP ? activePid : projects[0]?.id;
-  const busyCount = Object.values(running).filter(Boolean).length;
   const needs = useApp((s) => s.needs);
-  const needCount = Object.keys(needs).length;
+  const { busyCount, needCount } = useWork();
 
-  // Live glass: a backdrop-filter makes this the containing block for fixed children. No overlays in here.
+  // Slid over the page the list moves no window: a drag zone takes the pointer away, and it would close under it.
+  const drag = !listAway(shell) && 'drag';
+  // The sidebar's parts, in the person's order (settings.shell). The list of projects is the one that grows.
+  const parts: Record<Exclude<SidePart, 'projects'>, ReactNode> = {
+    brand: (
+      <div className={cls(drag, 'flex items-center gap-3 px-4', first !== 'brand' ? 'pb-4 pt-1' : underButtons(shell, mac) ? 'pb-5 pt-2' : 'pb-5 pt-6')}>
+        {/* The Home button is the rail's first icon; the name stays here and goes home too. */}
+        <button data-pick className="no-drag flex h-9 items-center rounded-lg text-left" title="Home" onClick={() => void useApp.getState().selectThread(null)}>
+          <div>
+            <div className="text-lg font-bold leading-none text-krypt-brand">Kip</div>
+            <div className="mt-1 text-[11px] uppercase tracking-[0.2em] text-krypt-muted">Agent</div>
+          </div>
+        </button>
+      </div>
+    ),
+    new: (
+      <div className="flex gap-2 px-3 pb-4">
+        <button
+          data-tour="new-thread"
+          onClick={() => void (activeProject ? newThread(activeProject) : useApp.getState().newScratch())}
+          className="krypt-btn-primary flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-white transition active:scale-[0.98] disabled:opacity-40"
+          title={activeProject ? `New thread (${keyLabel('newThread', keys, mac)})` : 'No project yet: starts a scratch chat in an empty folder of its own'}
+        >
+          <MessageSquarePlus className="h-4 w-4" /> New thread
+        </button>
+        <button onClick={() => void addProject()} title="Open a project folder" className="glass-chip flex items-center justify-center rounded-xl px-3 text-krypt-muted hover:text-white">
+          <FolderPlus className="h-4 w-4" />
+        </button>
+      </div>
+    ),
+    kip: <KipEntry />,
+    limits: <Limits list={limits} />,
+    // Pages live on the rail. This line shows only while something works or waits, and opens the board.
+    status: !simple && (needCount > 0 || busyCount > 0) && (
+      <button onClick={() => useApp.getState().setShowBoard(true)} title="Board: every thread by what it is doing" className="glass-chip flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:border-krypt-purple/40">
+        <span className={cls('h-2 w-2 shrink-0 rounded-full', needCount ? 'bg-amber-400' : 'animate-pulse-slow bg-emerald-400')} />
+        <span className="min-w-0 flex-1 truncate text-left text-white/80">
+          {needCount ? `${needCount} need${needCount > 1 ? '' : 's'} you` : `${busyCount} agent${busyCount > 1 ? 's' : ''} working`}
+          {needCount > 0 && busyCount > needCount ? <span className="text-white/40"> · {busyCount - needCount} working</span> : null}
+        </span>
+        <span className="shrink-0 text-[10px] text-white/35">Board</span>
+      </button>
+    ),
+    version: (
+      <div className="px-1 text-[10px] text-white/35">
+        Free · no telemetry <span className="font-mono">v{version}</span>
+      </div>
+    ),
+  };
+  const chunk = (c: SideChunk, i: number, under: boolean): JSX.Element => {
+    const inner = c.ids.map((id) => <Fragment key={id}>{parts[id as Exclude<SidePart, 'projects'>]}</Fragment>);
+    // The readouts under the projects have a line over them; over the projects they have it below.
+    if (c.foot) return <div key={c.ids[0]} className={cls('space-y-3 px-4 empty:hidden', under ? cls('pb-4', i === 0 && 'border-t border-white/[0.05] pt-3') : 'mb-4 border-b border-white/[0.05] pb-3')}>{inner}</div>;
+    return under && i === 0 ? <div key={c.ids[0]} className="border-t border-white/[0.05] pt-3">{inner}</div> : <Fragment key={c.ids[0]}>{inner}</Fragment>;
+  };
+  const top = listTop(shell, mac, first);
   return (
-    <GlassPanel preset="chrome" tint={GLASS_TINTS.chrome} style={{ width: width + RAIL }} className="relative z-10 h-full shrink-0 border-r border-white/[0.06]">
-      <ResizeHandle side="right" size={width} set={setWidth} reset={resetWidth} min={220} max={() => Math.min(460, window.innerWidth - 700 - RAIL)} label="Sidebar" />
-      <div className="flex h-full w-full">
-      <Rail simple={simple} busyCount={busyCount} needCount={needCount} />
       <aside className="flex h-full min-w-0 flex-1 flex-col">
-        <div className="drag flex items-center gap-3 px-4 pb-5 pt-6">
-          {/* The Home button is the rail's first icon; the name stays here and goes home too. */}
-          <button className="no-drag flex h-9 items-center rounded-lg text-left" title="Home" onClick={() => void useApp.getState().selectThread(null)}>
-            <div>
-              <div className="text-lg font-bold leading-none text-krypt-brand">Kip</div>
-              <div className="mt-1 text-[11px] uppercase tracking-[0.2em] text-krypt-muted">Agent</div>
-            </div>
-          </button>
-        </div>
-
-        <div className="flex gap-2 px-3 pb-4">
-          <button
-            data-tour="new-thread"
-            onClick={() => void (activeProject ? newThread(activeProject) : useApp.getState().newScratch())}
-            className="krypt-btn-primary flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-white transition active:scale-[0.98] disabled:opacity-40"
-            title={activeProject ? `New thread (${keyLabel('newThread', keys, mac)})` : 'No project yet: starts a scratch chat in an empty folder of its own'}
-          >
-            <MessageSquarePlus className="h-4 w-4" /> New thread
-          </button>
-          <button onClick={() => void addProject()} title="Open a project folder" className="glass-chip flex items-center justify-center rounded-xl px-3 text-krypt-muted hover:text-white">
-            <FolderPlus className="h-4 w-4" />
-          </button>
-        </div>
-        <KipEntry />
+        {top > 0 && <div className={cls(drag, 'shrink-0')} style={{ height: top }} />}
+        {above.map((c, i) => chunk(c, i, false))}
         <div className="flex items-center px-5 pb-2">
           <span data-tour="projects" className="text-[11px] font-semibold uppercase tracking-[0.18em] text-krypt-muted">Projects</span>
           <button onClick={() => void useApp.getState().newScratch()} title="New scratch chat: no project, an empty folder of its own" aria-label="New scratch chat" className="ml-auto rounded-md p-0.5 text-krypt-muted hover:bg-white/10 hover:text-white">
@@ -471,7 +669,10 @@ export function Sidebar() {
                 <div className="flex items-center gap-1.5 px-1 py-1 text-[13px] font-semibold text-white/85" title="Chats with no project: each has an empty folder of its own. Keep one as a project from its menu.">
                   <NotebookPen className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> Scratch
                 </div>
-                <div className="space-y-0.5">{scratch.map(threadRow)}</div>
+                <div className="space-y-0.5">
+                  {scratch.filter((t) => t.pinned).map(threadRow)}
+                  {newest('scratch', scratch.filter((t) => !t.pinned))}
+                </div>
               </div>
             );
           })()}
@@ -565,27 +766,7 @@ export function Sidebar() {
                         </div>
                       );
                     })}
-                    {(() => {
-                      const rest = loose.filter((t) => !t.pinned);
-                      if (showOlder[p.id] || rest.length <= RECENT + 3) return rest.map(threadRow);
-                      // The newest ones, and any older one that is working or open, in their places. Older unread ones mark the button.
-                      const shown = rest.filter((t, i) => i < RECENT || running[t.id] || t.id === active);
-                      const hiddenUnread = rest.some((t, i) => i >= RECENT && !running[t.id] && t.id !== active && t.unread);
-                      return (
-                        <>
-                          {shown.map(threadRow)}
-                          <button onClick={() => setShowOlder((v) => ({ ...v, [p.id]: true }))} className="flex w-full items-center gap-1.5 px-2.5 py-1 text-left text-[11px] text-white/35 hover:text-white/70">
-                            <ChevronRight className="h-3 w-3" /> Show {rest.length - shown.length} older
-                            {hiddenUnread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/70" title="Unread threads among them" />}
-                          </button>
-                        </>
-                      );
-                    })()}
-                    {showOlder[p.id] && loose.filter((t) => !t.pinned).length > RECENT + 3 && (
-                      <button onClick={() => setShowOlder((v) => ({ ...v, [p.id]: false }))} className="flex w-full items-center gap-1.5 px-2.5 py-1 text-left text-[11px] text-white/35 hover:text-white/70">
-                        <ChevronDown className="h-3 w-3" /> Show fewer
-                      </button>
-                    )}
+                    {newest(p.id, loose.filter((t) => !t.pinned))}
                     {snoozed.length > 0 && (
                       <button onClick={() => setShowSnoozed((v) => ({ ...v, [p.id]: !v[p.id] }))} className="flex w-full items-center gap-1.5 px-2.5 py-1 text-left text-[11px] text-white/35 hover:text-white/70">
                         {showSnoozed[p.id] ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />} Snoozed ({snoozed.length})
@@ -654,33 +835,78 @@ export function Sidebar() {
           </PopMenu>
         )}
 
-        <div className="space-y-3 border-t border-white/[0.05] px-4 pb-4 pt-3">
-          <Limits list={limits} />
-          {/* Pages live on the rail. This line shows only while something works or waits, and opens the board. */}
-          {!simple && (needCount > 0 || busyCount > 0) && (
-          <button onClick={() => useApp.getState().setShowBoard(true)} title="Board: every thread by what it is doing" className="glass-chip flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:border-krypt-purple/40">
-            <span className={cls('h-2 w-2 shrink-0 rounded-full', needCount ? 'bg-amber-400' : 'animate-pulse-slow bg-emerald-400')} />
-            <span className="min-w-0 flex-1 truncate text-left text-white/80">
-              {needCount ? `${needCount} need${needCount > 1 ? '' : 's'} you` : `${busyCount} agent${busyCount > 1 ? 's' : ''} working`}
-              {needCount > 0 && busyCount > needCount ? <span className="text-white/40"> · {busyCount - needCount} working</span> : null}
-            </span>
-            <span className="shrink-0 text-[10px] text-white/35">Board</span>
-          </button>
-          )}
-          <div className="px-1 text-[10px] text-white/35">
-            Free · no telemetry <span className="font-mono">v{version}</span>
-          </div>
-        </div>
+        {below.map((c, i) => chunk(c, i, true))}
       </aside>
+  );
+}
+
+export function Sidebar() {
+  const shell = useShell();
+  const place = railPlace(shell);
+  const beside = shell.rail === 'side' ? RAIL : 0;
+  const [width, setWidth, resetWidth] = usePanelSize('sidebar', 268);
+  const right = shell.sidebar === 'right';
+  // What stands over the whole window at the top right (Toasts) keeps clear of a sidebar there.
+  const atRight = right ? width + beside : 0;
+  useLayoutEffect(() => document.documentElement.style.setProperty('--side-r', `${atRight}px`), [atRight]);
+  const handle = <ResizeHandle side={right ? 'left' : 'right'} size={width} set={setWidth} reset={resetWidth} min={220} max={() => Math.min(460, window.innerWidth - 700 - beside)} label="Sidebar" />;
+
+  // Live glass: a backdrop-filter makes this the containing block for fixed children. No overlays in here.
+  if (listAway(shell))
+    return (
+      <>
+        {beside > 0 && (
+          <GlassPanel preset="chrome" tint={GLASS_TINTS.chrome} style={{ width: RAIL }} className={cls('relative z-10 h-full shrink-0 overflow-hidden border-white/[0.06]', right ? 'border-l' : 'border-r')}>
+            <BarBackdrop />
+            <Rail place={place} />
+          </GlassPanel>
+        )}
+        {/* It slides in from the left. One that belongs on the right only comes back with its button. */}
+        {!right && (
+          <SlideList place={place} width={width}>
+            {handle}
+            <SideContent />
+          </SlideList>
+        )}
+      </>
+    );
+  return (
+    <GlassPanel preset="chrome" tint={GLASS_TINTS.chrome} style={{ width: width + beside }} className={cls('relative z-10 h-full shrink-0 border-white/[0.06]', right ? 'border-l' : 'border-r')}>
+      <BarBackdrop />
+      {handle}
+      <div className={cls('flex h-full w-full', right && 'flex-row-reverse')}>
+      {beside > 0 && <Rail place={place} />}
+      <SideContent />
       </div>
     </GlassPanel>
   );
 }
 
-/** The rail's width. The sidebar's kept size (`agent.size.sidebar`) is the list beside it. */
-const RAIL = 48;
+/** The rail as a bar across the window (settings.shell.rail). Frost: the sidebar is the live glass beside it. */
+export function RailBar() {
+  const shell = useShell();
+  const place = railPlace(shell);
+  if (place !== 'top' && place !== 'bottom') return null;
+  return (
+    // First in the page wherever it is drawn: what the main pane lays over the window comes after it.
+    <GlassPanel live={false} preset="chrome" tint={GLASS_TINTS.chrome} style={{ height: RAIL }} className={cls('relative z-10 w-full shrink-0 border-white/[0.06]', place === 'top' ? 'border-b' : 'order-last border-t')}>
+      <BarBackdrop />
+      <Rail place={place} />
+    </GlassPanel>
+  );
+}
 
-function RailBtn({ id, icon: Icon, label, on, dot, onClick, onMenu, children, ...rest }: { id: string; icon?: LucideIcon; label: string; on?: boolean; dot?: string | null; onClick: (e: MouseEvent<HTMLButtonElement>) => void; onMenu?: (r: DOMRect) => void; children?: React.ReactNode; 'data-menu-anchor'?: boolean; 'aria-haspopup'?: 'menu'; 'aria-expanded'?: boolean }) {
+/** How many threads work and how many wait on the person. */
+function useWork(): { busyCount: number; needCount: number } {
+  const busyCount = useApp((s) => Object.values(s.running).filter(Boolean).length);
+  const needCount = useApp((s) => Object.keys(s.needs).length);
+  return { busyCount, needCount };
+}
+
+/** The accent bar beside the open page's icon: on the edge the rail stands on. */
+const MARK: Record<RailPlace, string> = { left: '-left-1.5 h-4 w-[3px]', right: '-right-1.5 h-4 w-[3px]', top: '-top-1.5 h-[3px] w-4', bottom: '-bottom-1.5 h-[3px] w-4' };
+
+function RailBtn({ id, place = 'left', icon: Icon, label, name, on, dot, onClick, onMenu, children, ...rest }: { id: string; /** Written beside the icon. */ name?: string | false; place?: RailPlace; icon?: LucideIcon; label: string; on?: boolean; dot?: string | null; onClick: (e: MouseEvent<HTMLButtonElement>) => void; onMenu?: (r: DOMRect) => void; children?: React.ReactNode; 'data-menu-anchor'?: boolean; 'aria-haspopup'?: 'menu'; 'aria-expanded'?: boolean; 'aria-controls'?: string; 'data-tour'?: string }) {
   return (
     <button
       {...rest}
@@ -696,10 +922,11 @@ function RailBtn({ id, icon: Icon, label, on, dot, onClick, onMenu, children, ..
       title={label}
       aria-label={label}
       aria-current={on ? 'page' : undefined}
-      className={cls('no-drag relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition', on ? 'bg-white/[0.09] text-white' : 'text-krypt-muted hover:bg-white/[0.06] hover:text-white')}
+      className={cls('no-drag relative flex h-9 shrink-0 items-center justify-center rounded-lg transition', name ? 'gap-2 whitespace-nowrap px-2.5 text-[13px] font-semibold' : 'w-9', on ? 'bg-white/[0.09] text-white' : 'text-krypt-muted hover:bg-white/[0.06] hover:text-white')}
     >
-      {on && <span className="absolute -left-1.5 h-4 w-[3px] rounded-full bg-krypt-gradient" />}
-      {Icon ? <Icon className="h-[18px] w-[18px]" /> : children}
+      {on && <span className={cls('absolute rounded-full bg-krypt-gradient', MARK[place])} />}
+      {Icon ? <Icon className={name ? 'h-4 w-4' : 'h-[18px] w-[18px]'} /> : children}
+      {name}
       {dot && <span className={cls('absolute right-1 top-1 h-2 w-2 rounded-full', dot)} />}
     </button>
   );
@@ -707,23 +934,128 @@ function RailBtn({ id, icon: Icon, label, on, dot, onClick, onMenu, children, ..
 
 interface RailItem {
   name: string;
+  /** On a bar with names, when the full one is long. */
+  short?: string;
   /** The tooltip, when it says more than the name. */
   label?: string;
   icon: ComponentType<{ className?: string }>;
   on?: boolean;
   dot?: string | null;
-  go: () => void;
+  /** For what opens and closes instead of being a page. */
+  open?: boolean;
+  /** `keyboard`: pressed with a key. */
+  go: (keyboard: boolean) => void;
 }
 const WAITS = 'bg-amber-400';
 const WORKS = 'animate-pulse-slow bg-emerald-400';
 
+/** A profile's badge: its two colours and its first letter. */
+function Badge({ name, colors }: { name: string; colors: [string, string] }) {
+  return (
+    <span aria-hidden style={{ background: `linear-gradient(135deg, ${colors[0]}, ${colors[1]})`, color: badgeInk(colors) }} className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-[10px] font-bold leading-none">
+      {[...name][0]?.toUpperCase()}
+    </span>
+  );
+}
+
+/** A long list opens on the one in use. */
+const showChecked = (el: HTMLElement | null): void => {
+  const on = el?.querySelector<HTMLElement>('[aria-checked="true"]');
+  if (el && on) el.scrollTop = on.offsetTop - (el.clientHeight - on.offsetHeight) / 2;
+};
+
+/** The profile in use, on the rail: a menu to change to another, make one, or change this one. */
+function Profiles({ place }: { place: RailPlace }) {
+  const profiles = useApp((s) => s.settings.profiles);
+  const profileId = useApp((s) => s.settings.profileId);
+  const { list, at } = useMemo(() => profilesOf({ profiles, profileId }), [profiles, profileId]);
+  const [menu, setMenu] = useState<DOMRect | null>(null);
+  const now = list.find((p) => p.id === at)!;
+  const s = useApp.getState;
+  const row = (icon: ReactNode, label: string, go: () => void) => (
+    <button role="menuitem" onClick={() => (setMenu(null), go())} className={MENU_ITEM}>
+      {icon} {label}
+    </button>
+  );
+  const ICON = 'h-3.5 w-3.5 shrink-0 text-krypt-muted';
+  return (
+    <>
+      <RailBtn id="profiles" place={place} data-tour="profiles" data-menu-anchor aria-haspopup="menu" aria-expanded={!!menu} label={`Profile: ${now.name}. Change it, or how the app looks`} onClick={(e) => setMenu(menu ? null : hang(place, e.currentTarget.getBoundingClientRect(), 220))}>
+        <Badge name={now.name} colors={now.badge} />
+      </RailBtn>
+      {menu && (
+        <PopMenu anchor={menu} onClose={() => setMenu(null)} width={220}>
+          <div className={MENU_HEAD}>Profiles</div>
+          <div ref={showChecked} className="relative max-h-[45vh] overflow-y-auto">
+            {list.map((p) => (
+              <button key={p.id} role="menuitemradio" aria-checked={p.id === at} onClick={() => (setMenu(null), p.id !== at && void wearProfile(p.id))} className={MENU_ITEM}>
+                <Badge name={p.name} colors={p.badge} />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                {p.id === at && <Check className="h-3 w-3 shrink-0 text-white/60" />}
+              </button>
+            ))}
+          </div>
+          <div className="mt-1 border-t border-white/[0.06] pt-1">
+            {row(<SlidersHorizontal className={ICON} />, 'Customize', () => s().openSettings('appearance'))}
+            {row(<PenLine className={ICON} />, 'Edit home screen', () => s().setEditHome(true))}
+            {row(<Plus className={ICON} />, 'New profile', () => void s().doProfile({ op: 'add', name: 'New profile', from: startFrom(null, s().settings) }).then((ok) => ok && s().toast('ok', 'New profile. It starts as the app ships; what you change now stays in it.')))}
+          </div>
+        </PopMenu>
+      )}
+    </>
+  );
+}
+
+/** Where a menu of the rail hangs, for PopMenu. */
+const hang = (place: RailPlace, r: DOMRect, width: number): DOMRect => {
+  const p = railMenuAt(place, r, width);
+  return new DOMRect(p.x, p.y, 0, 0);
+};
+
 /**
- * The icon rail down the sidebar's left edge: Home, the icons the person pinned, three dots for the rest; at the bottom Krypt's links and Settings.
+ * How much of the names fits on the bar. 0: icon and name. 1: the names alone. 2: the icons, and the open page's name.
+ * It goes back up once there is room.
+ * `key`: whatever changes how much room they need.
+ */
+function useNamesFit(on: boolean, key: string): { bar: RefObject<HTMLDivElement>; pins: RefObject<HTMLDivElement>; step: 0 | 1 | 2 } {
+  const bar = useRef<HTMLDivElement>(null);
+  const pins = useRef<HTMLDivElement>(null);
+  /** The bar's width from which steps 0 and 1 fit. 0: not known to be short of room. */
+  const [need, setNeed] = useState<[number, number]>([0, 0]);
+  const [wide, setWide] = useState(0);
+  const step = wide >= need[0] ? 0 : wide >= need[1] ? 1 : 2;
+  useLayoutEffect(() => setNeed([0, 0]), [on, key]);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    const list = pins.current;
+    if (!on || !el || !list) return;
+    const look = (): void => {
+      setWide(el.clientWidth);
+      const over = list.scrollWidth - list.clientWidth;
+      if (step < 2 && over > 1) setNeed((n) => (step ? [n[0], el.clientWidth + over] : [el.clientWidth + over, n[1]]));
+    };
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [on, key, step]);
+  return { bar, pins, step };
+}
+
+/**
+ * The icon rail down the sidebar's outer edge, or across the window's top or bottom (settings.shell): Home, the icons the person
+ * pinned, three dots for the rest; at the far end the profile in use, Krypt's links and Settings.
  * The dots' menu lists every page by name, with a pin on each; a right click on an icon unpins it. The dots carry
  * the mark and the dot of what is behind them, so nothing that waits on the person is hidden. src/lib/rail.ts says
  * which are pinned at first and what Simple leaves out.
  */
-function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: number; needCount: number }) {
+function Rail({ place }: { place: RailPlace }) {
+  const simple = useSimple();
+  const shell = useShell();
+  const { busyCount, needCount } = useWork();
+  const across = place === 'top' || place === 'bottom';
+  const listOpen = useSideList((s) => s.open);
   const active = useApp((s) => s.activeThreadId);
   const showSettings = useApp((s) => s.showSettings);
   const showPlugins = useApp((s) => s.showPlugins);
@@ -739,7 +1071,6 @@ function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: nu
   const farHas = (st: string): boolean => !!far?.list.some((c) => c.online && c.threads.some((t) => t.yours && t.status === st));
   const showBrain = useApp((s) => s.showBrain);
   const brainAsks = useBrain().view?.asks.length ?? 0;
-  const sharing = useApp((s) => !!s.settings.screenShare);
   const mac = window.krypt.platform === 'darwin';
   const s = useApp.getState;
   const autoTab = useApp((s) => s.automationsTab);
@@ -763,12 +1094,21 @@ function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: nu
   const own = ['templates', 'repings', 'plates', 'models', 'connectors', 'overlays'];
   const repings = useRepings();
   const work = needCount ? `${needCount} need${needCount > 1 ? '' : 's'} you` : busyCount ? `${busyCount} working` : 'idle';
+  // A hidden list slides over the page and goes again; one with a side is put away and brought back, and the profile remembers it.
+  const slides = shell.sidebar === 'hidden';
+  const shown = slides ? listOpen : !shell.closed;
+  const threads = (keyboard: boolean): void => {
+    if (slides) return useSideList.getState().show(!listOpen, keyboard);
+    useSideList.getState().show(false);
+    void s().saveSettings({ shell: { ...shell, closed: shell.closed ? undefined : true } });
+  };
   const items: Record<RailId, RailItem> = {
-    search: { name: 'Search and actions', label: `Search and actions (${keyLabel('palette', keys, mac)})`, icon: Search, go: () => s().setShowPalette(true) },
+    list: { name: 'Threads', label: `${shown ? 'Hide' : 'Show'} threads and projects`, icon: shell.sidebar === 'right' ? PanelRight : PanelLeft, open: shown, go: threads },
+    search: { name: 'Search and actions', short: 'Search', label: `Search and actions (${keyLabel('palette', keys, mac)})`, icon: Search, go: () => s().setShowPalette(true) },
     brain: { name: 'Brain', label: brainAsks ? `Brain: ${brainAsks} suggested ${brainAsks === 1 ? 'note' : 'notes'} to look at` : 'Brain: the notes you and your agents keep', icon: Brain, on: showBrain, dot: brainAsks ? WAITS : null, go: () => s().setShowBrain(true) },
     automations: { name: 'Automations', label: `Automations${says(plain)}`, icon: Zap, on: showAutomations && autoTab === 'all', dot: lit(plain), go: () => openAutos('all') },
     workflows: { name: 'Workflows', label: `Workflows${says(flow)}`, icon: Workflow, on: showAutomations && autoTab === 'workflows', dot: lit(flow), go: () => openAutos('workflows') },
-    activity: { name: 'Activity and usage', icon: Activity, go: () => s().setShowActivity(true) },
+    activity: { name: 'Activity and usage', short: 'Activity', icon: Activity, go: () => s().setShowActivity(true) },
     board: { name: 'Board', label: `Board: every thread by what it is doing (${work})`, icon: KanbanSquare, dot: needCount ? WAITS : busyCount ? WORKS : null, go: () => s().setShowBoard(true) },
     plugins: { name: 'Plugins', icon: Puzzle, on: showPlugins, go: () => s().openPlugins() },
     agents: { name: 'Agents', label: 'Agents: your own, to start a thread as', icon: Bot, on: page('templates'), go: () => s().openSettings('templates') },
@@ -779,18 +1119,29 @@ function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: nu
     overlays: { name: 'Overlays', label: "Overlays: Kip's island, floating Kip, the thread dock, the command center", icon: Layers, on: page('overlays'), go: () => s().openSettings('overlays') },
     computers: { name: 'Computers', label: farHas('needs') ? 'Computers: one of them needs you' : farHas('working') ? 'Computers: working on something you sent' : 'Computers: your other computers, and what they work on', icon: MonitorSmartphone, on: showComputers, dot: farHas('needs') ? WAITS : farHas('working') ? WORKS : null, go: () => s().setShowComputers(true) },
   };
-  // Always there, at the bottom: not icons to pin.
-  const links = [
+  // Always there, at the bottom, until the person takes them off: not icons to pin.
+  const named = across && shell.names;
+  // With the list out of sight a bar with names is all there is to go by: it says what app this is, and starts a thread.
+  const whole = named && listAway(shell);
+  const startNew = (): void => {
+    const st = s();
+    const pid = st.threads.find((t) => t.id === st.activeThreadId)?.projectId;
+    const to = pid && pid !== KIP ? pid : st.projects.find((p) => !p.scratch)?.id;
+    void (to ? st.newThread(to) : st.newScratch());
+  };
+  const links = !shell.links ? [] : [
     { id: 'site', label: 'krypt.cc', icon: Globe, url: SITE },
     { id: 'discord', label: 'Krypt Discord', icon: DiscordIcon, url: DISCORD },
-    { id: 'x', label: "Krypt's maker on X: @yuhgoslavia", icon: XIcon, url: X_URL },
   ];
   const { pinned, rest } = railSplit(saved, simple, seen, linked);
+  const { bar, pins, step } = useNamesFit(named, `${pinned.join()} ${whole} ${links.length}`);
+  const say = (name: string, isOn?: boolean): string | false => named && (step < 2 || !!isOn) && name;
+  const atHome = !active && !showSettings && !showPlugins && !showAutomations && !showBrain;
   const pin = (id: RailId): void => void s().saveSettings({ railPins: railToggle(saved, id, seen, simple, linked), railSeen: RAIL_IDS.filter((x) => x !== 'computers' || linked || seen?.includes(x)) });
   const hidden = rest.map((id) => items[id]);
   const restDot = hidden.some((x) => x.dot?.includes('amber')) ? WAITS : hidden.find((x) => x.dot)?.dot ?? null;
-  // Menus open beside the bar, not under the icon.
-  const beside = (r: DOMRect): DOMRect => new DOMRect(r.right + 8, r.top - 4, 0, 0);
+  // A bar along the top runs under the window's own buttons at one end.
+  const clear = place === 'top' ? windowInsets(mac) : { l: 0, r: 0 };
   const row = (id: RailId, isPinned: boolean) => {
     const it = items[id];
     const Icon = it.icon;
@@ -800,9 +1151,9 @@ function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: nu
           role="menuitem"
           data-rail-item={id}
           title={it.label ?? it.name}
-          onClick={() => {
+          onClick={(e) => {
             setMenu(null);
-            it.go();
+            it.go(e.detail === 0);
           }}
           className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-[13px] text-white/85 group-hover:text-white"
         >
@@ -823,23 +1174,39 @@ function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: nu
     );
   };
   return (
-    <div data-rail-bar className="flex h-full shrink-0 flex-col items-center border-r border-white/[0.05] bg-black/20" style={{ width: RAIL }}>
-      <div className="drag flex w-full justify-center pb-3 pt-6">
-        <RailBtn id="home" icon={Home} label="Home" on={!active && !showSettings && !showPlugins && !showAutomations && !showBrain} onClick={() => void s().selectThread(null)} />
+    <div
+      ref={bar}
+      data-rail-bar
+      className={cls(across ? 'drag flex h-full w-full items-center bg-black/20' : 'flex h-full shrink-0 flex-col items-center border-white/[0.05] bg-black/20', !across && (place === 'right' ? 'border-l' : 'border-r'))}
+      style={across ? { paddingLeft: clear.l || 6, paddingRight: clear.r || 6 } : { width: RAIL }}
+    >
+      <div className={across ? 'flex shrink-0 items-center gap-1 pr-2' : cls('drag flex w-full flex-col items-center gap-1 pb-3 [@media(max-height:660px)]:pb-1', underButtons(shell, mac) ? 'pt-12' : 'pt-6')}>
+        {whole && (
+          <button className="no-drag mr-1 h-9 shrink-0 rounded-lg px-2.5 text-lg font-bold leading-none text-krypt-brand" title="Home" onClick={() => void s().selectThread(null)}>
+            Kip
+          </button>
+        )}
+        <RailBtn id="home" place={place} icon={named && step === 1 ? undefined : Home} label="Home" name={say('Home', atHome)} on={atHome} onClick={() => void s().selectThread(null)} />
       </div>
-      <div className="flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden px-1.5 [scrollbar-width:none]">
+      <div
+        ref={pins}
+        // A bar has no room to scroll down in: the wheel moves it along.
+        onWheel={across ? (e) => void (e.currentTarget.scrollLeft += e.deltaY) : undefined}
+        className={cls('flex items-center gap-1 [scrollbar-width:none]', across ? 'min-w-0 overflow-x-auto overflow-y-hidden py-1.5' : 'min-h-0 flex-col overflow-y-auto overflow-x-hidden px-1.5')}
+      >
         {pinned.map((id) => {
           const Icon = items[id].icon;
           return (
-            <RailBtn key={id} id={id} label={items[id].label ?? items[id].name} on={items[id].on} dot={items[id].dot} onClick={items[id].go} onMenu={(r) => setOne({ id, at: beside(r) })}>
-              <Icon className="h-[18px] w-[18px]" />
+            <RailBtn key={id} id={id} place={place} label={items[id].label ?? items[id].name} name={say(items[id].short ?? items[id].name, items[id].on)} on={items[id].on} dot={items[id].dot} aria-expanded={items[id].open} onClick={(e) => items[id].go(e.detail === 0)} onMenu={(r) => setOne({ id, at: hang(place, r, 200) })}>
+              {!(named && step === 1) && <Icon className={say('x', items[id].on) ? 'h-4 w-4' : 'h-[18px] w-[18px]'} />}
             </RailBtn>
           );
         })}
       </div>
-      <div className="mt-1 shrink-0">
+      <div className={cls('shrink-0', across ? 'ml-1' : 'mt-1 [@media(max-height:660px)]:mt-0')}>
         <RailBtn
           id="more"
+          place={place}
           icon={MoreHorizontal}
           label="More, and what is pinned here"
           // Models is in Settings' list too, and without a pin the Settings icon is the one lit for it.
@@ -848,17 +1215,23 @@ function Rail({ simple, busyCount, needCount }: { simple: boolean; busyCount: nu
           data-menu-anchor
           aria-haspopup="menu"
           aria-expanded={!!menu}
-          onClick={(e) => setMenu(menu ? null : beside(e.currentTarget.getBoundingClientRect()))}
+          onClick={(e) => setMenu(menu ? null : hang(place, e.currentTarget.getBoundingClientRect(), 248))}
         />
       </div>
-      <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pb-4 pt-1">
-        {sharing && <RailBtn id="sharing" icon={EyeOff} label="Streamer mode is on: your name, mail, addresses and keys are hidden. Click to turn it off." on onClick={() => void s().saveSettings({ screenShare: false })} />}
+      {/* In a short window the far end closes up, so the pinned icons above keep their room. */}
+      <div className={cls('flex shrink-0 items-center gap-1', across ? 'ml-auto pl-6' : 'mt-auto flex-col pb-4 pt-1 [@media(max-height:660px)]:gap-0 [@media(max-height:660px)]:pb-1 [@media(max-height:660px)]:pt-0')}>
+        {whole && (
+          <button onClick={startNew} title={`New thread (${keyLabel('newThread', keys, mac)})`} className="no-drag krypt-btn-primary mr-1.5 flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold text-white transition active:scale-[0.98]">
+            <MessageSquarePlus className="h-3.5 w-3.5" /> New thread
+          </button>
+        )}
+        <Profiles place={place} />
         {links.map((l) => (
           <RailBtn key={l.id} id={l.id} label={l.label} onClick={() => void window.krypt.openExternal(l.url)}>
             <l.icon className="h-[18px] w-[18px]" />
           </RailBtn>
         ))}
-        <RailBtn id="settings" icon={Settings} label="Settings" on={showSettings && (!own.includes(tab) || (tab === 'models' && !pinned.includes('models')))} onClick={() => s().openSettings('overview')} />
+        <RailBtn id="settings" place={place} icon={Settings} label="Settings" on={showSettings && (!own.includes(tab) || (tab === 'models' && !pinned.includes('models')))} onClick={() => s().openSettings('overview')} />
       </div>
       {menu && (
         <PopMenu anchor={menu} onClose={() => setMenu(null)} width={248}>

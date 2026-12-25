@@ -31,3 +31,34 @@ export function saidTwice(items: readonly Item[]): Set<string> {
   }
   return out;
 }
+
+/**
+ * The end of each finished turn's answer, by the id of its last piece, with what Copy under it takes: all the agent wrote
+ * since its last tool call. A turn still running has none yet.
+ */
+export function answers(items: readonly Item[], running: boolean, skip: ReadonlySet<string> = new Set()): Map<string, string> {
+  const out = new Map<string, string>();
+  let last = '';
+  let said: string[] = [];
+  let tool = false;
+  const close = (): void => {
+    if (last) out.set(last, said.join('\n\n'));
+    last = '';
+    said = [];
+    tool = false;
+  };
+  for (const it of items) {
+    if ('parentToolId' in it && it.parentToolId) continue;
+    if (it.kind === 'user' || it.kind === 'result') close();
+    else if (it.kind === 'tool') tool = true;
+    else if (it.kind === 'text' && it.text.trim() && !skip.has(it.id)) {
+      if (tool) said = [];
+      tool = false;
+      last = it.id;
+      said.push(it.text.trim());
+    }
+  }
+  // A turn that ends in a tool call has its last words further up: they are what is copied.
+  if (!running) close();
+  return out;
+}

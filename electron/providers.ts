@@ -1,6 +1,7 @@
 import type { ProbeResult, ProviderConfig, ProviderView, RegistryAgent } from '../shared/types';
 import { canChat } from '../shared/agentTiers';
 import { nearby, withScheme } from '../shared/serveraddr';
+import * as agentmodels from './agentmodels';
 import * as store from './store';
 import * as secrets from './secrets';
 import * as free from './free';
@@ -10,7 +11,7 @@ export const keyOf = (pid: string): string | undefined => secrets.get(`key:${pid
 
 export function views(): ProviderView[] {
   const listed = store.settings().agentModels ?? {};
-  return store.providers().map((p) => ({ ...p, hasKey: secrets.has(`key:${p.id}`), ...(p.kind === 'claude' && store.settings().claudeOut ? { signedOut: true } : {}), ...(p.kind === 'acp' && listed[p.id]?.models.length ? { agentModels: listed[p.id].models } : {}) }));
+  return store.providers().map((p) => ({ ...p, hasKey: secrets.has(`key:${p.id}`), ...(p.kind === 'claude' && store.settings().claudeOut ? { signedOut: true } : {}), ...(p.kind === 'acp' && listed[p.id]?.models.length ? { agentModels: agentmodels.known(p.id) } : {}) }));
 }
 
 /** A server's address, ready to use. One saved before the settings added http:// gets it here. */
@@ -176,7 +177,8 @@ export function claudeEnv(p: ProviderConfig, model: string, from: Record<string,
   env.ANTHROPIC_BASE_URL = viaRouter ? free.url() : translated ? free.paidUrl(p.id) : rootOf(p);
   // A model on the person's own computer or network can take many minutes to read a first message on a slow machine.
   // Claude Code gives up after five without a byte, and starts it over. What the person set themselves stands.
-  if (!viaRouter && (p.local || nearby(p.baseUrl))) {
+  // The free router sends nothing while a model thinks or writes a tool call, so another can still take over; it has its own clock.
+  if (viaRouter || p.local || nearby(p.baseUrl)) {
     env.API_TIMEOUT_MS ||= '1800000';
     env.CLAUDE_STREAM_IDLE_TIMEOUT_MS ||= '1800000';
     env.API_FORCE_IDLE_TIMEOUT ||= '0';

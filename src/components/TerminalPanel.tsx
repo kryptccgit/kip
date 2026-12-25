@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { linksIn, localUrl } from '@shared/termlink';
-import '@xterm/xterm/css/xterm.css';
-import { lookVar } from '../lib/look';
+import { lookVar, useLookNow } from '../lib/look';
 import { SquareTerminal, X } from 'lucide-react';
 import { useApp } from '../state/store';
 import { ResizeHandle, usePanelSize } from './Resize';
@@ -13,7 +12,7 @@ import { keyLabel, winsInTerminal } from '../lib/keys';
 // lives in the main process and outlives this panel: closing the panel only
 // hides it, and opening it again replays what it printed.
 
-export const TERM_THEME = {
+const TERM_THEME = {
   background: '#0a0911',
   foreground: '#e9e6f5',
   cursor: '#a855f7',
@@ -37,11 +36,40 @@ export const TERM_THEME = {
   brightWhite: '#ffffff',
 };
 
-/** The person opened the panel just now. It mounts again for every other project, which is not that. */
-let justOpened = false;
-useApp.subscribe((s, was) => {
-  if (s.showTerminal !== was.showTerminal) justOpened = s.showTerminal;
-});
+const TERM_LIGHT: typeof TERM_THEME = {
+  background: '#fbfbfd',
+  foreground: '#23232b',
+  cursor: '#7c3aed',
+  cursorAccent: '#fbfbfd',
+  selectionBackground: 'rgba(22,22,29,0.18)',
+  black: '#23232b',
+  red: '#be123c',
+  green: '#047857',
+  yellow: '#92600a',
+  blue: '#4338ca',
+  magenta: '#7e22ce',
+  cyan: '#0e7490',
+  white: '#6b6b78',
+  brightBlack: '#6b6b78',
+  brightRed: '#9f1239',
+  brightGreen: '#065f46',
+  brightYellow: '#7c4a03',
+  brightBlue: '#3730a3',
+  brightMagenta: '#6b21a8',
+  brightCyan: '#155e75',
+  brightWhite: '#3f3f4a',
+};
+/** A terminal's colours as the look is now, and again whenever it changes. Returns the way to stop. */
+export function dressTerminal(term: Terminal): () => void {
+  const put = (): void => {
+    const { light } = useLookNow.getState();
+    term.options.theme = { ...(light ? TERM_LIGHT : TERM_THEME), cursor: lookVar('--k-a2-hex', '#a855f7') };
+    // A program that prints a pale colour of its own still reads on paper.
+    term.options.minimumContrastRatio = light ? 4.5 : 1;
+  };
+  put();
+  return useLookNow.subscribe((s, was) => (s.light !== was.light || s.look !== was.look) && put());
+}
 
 export function TerminalPanel({ tid, onClose }: { tid: string; onClose: () => void }) {
   const [height, setHeight, resetHeight] = usePanelSize('terminal', 280);
@@ -67,8 +95,8 @@ export function TerminalPanel({ tid, onClose }: { tid: string; onClose: () => vo
       lineHeight: 1.15,
       cursorBlink: true,
       scrollback: 5000,
-      theme: { ...TERM_THEME, cursor: lookVar('--k-a2-hex', '#a855f7') },
     });
+    const undress = dressTerminal(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
@@ -148,8 +176,8 @@ export function TerminalPanel({ tid, onClose }: { tid: string; onClose: () => vo
         const cmd = useApp.getState().termCommand;
         // The cursor goes in the shell when the person opened it, not when they went to another thread with it open:
         // the message they type next would run as a command.
-        const mine = justOpened || !!cmd || el.contains(document.activeElement);
-        justOpened = false;
+        const mine = useApp.getState().termOpened || !!cmd || el.contains(document.activeElement);
+        useApp.setState({ termOpened: false });
         if (cmd) {
           useApp.getState().setTermCommand(null);
           const k = key;
@@ -206,13 +234,14 @@ export function TerminalPanel({ tid, onClose }: { tid: string; onClose: () => vo
       input.dispose();
       links.dispose();
       ro.disconnect();
+      undress();
       term.dispose();
     };
   }, [tid]);
 
   return (
-    // Gives way in a short window, so the conversation above keeps a few lines (App.tsx).
-    <div style={{ height }} className="relative flex min-h-[120px] shrink flex-col border-t border-white/[0.06] bg-[#0a0911]">
+    // Gives way in a short window before the conversation above does, down to its floor (App.tsx).
+    <div style={{ height }} className="relative flex min-h-[120px] shrink-[99999] flex-col border-t border-white/[0.06] bg-[#0a0911] [html.look-light_&]:bg-[#fbfbfd]">
       <ResizeHandle side="top" size={height} set={setHeight} reset={resetHeight} min={120} max={() => window.innerHeight - 260} label="Terminal" />
       <div className="flex h-8 shrink-0 items-center gap-2 px-4 text-[11px] font-semibold uppercase tracking-[0.16em] text-krypt-muted">
         <SquareTerminal className="h-3.5 w-3.5" /> Terminal

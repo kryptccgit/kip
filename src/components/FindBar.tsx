@@ -1,79 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { FindText } from '../lib/findText';
 import { useApp } from '../state/store';
 
 // Find in thread. The transcript isn't virtualized, so every message is in the
 // DOM: matches are found by walking its text nodes and painted with the CSS
 // Custom Highlight API (::highlight rules in index.css). Nothing is wrapped or
 // inserted, so React, the Markdown renderer and a streaming reply never see a
-// change; a MutationObserver looks again as the text grows.
+// change; a MutationObserver looks again as the text grows. The text of each
+// message is kept between two letters (lib/findText.ts).
+// A long thread draws its rest while the bar is open already. Until it has, the
+// count says "12+", and a match is only gone to once nothing that is still
+// missing could come before it: it ends where it would have with all there.
 
 const ALL = 'krypt-find';
 const CURRENT = 'krypt-find-current';
-/** Where matches are looked for: the person's messages and the agent's text (marked in Transcript.tsx). */
-const AREAS = '[data-find]';
-/** Text that isn't on screen as text: a diagram's drawing, and the copy of a formula kept for screen readers. */
-const SKIP = 'svg, style, script, .katex-mathml';
-/** A match never runs from one of these into the next. */
-const BLOCKS = 'p, li, pre, td, th, h1, h2, h3, h4, h5, h6, blockquote, dt, dd, summary, figcaption, [data-find]';
 /** Past this many, the count reads "2000+": a one-letter search in a long thread shouldn't stall the window. */
 const MAX = 2000;
-
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** Every place the words appear under root, in reading order. A match may run across elements (bold, a link, code colours). */
-export function findRanges(root: HTMLElement, query: string): Range[] {
-  if (!query) return [];
-  const out: Range[] = [];
-  const re = new RegExp(escapeRe(query), 'gi');
-  for (const area of root.querySelectorAll<HTMLElement>(AREAS)) {
-    const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.parentElement?.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-    });
-    // The area's text as one string, with where each text node starts in it.
-    const nodes: Text[] = [];
-    const starts: number[] = [];
-    let hay = '';
-    let lastBlock: Element | null = null;
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const t = n as Text;
-      if (!t.data) continue;
-      const block = t.parentElement?.closest(BLOCKS) ?? area;
-      if (nodes.length && block !== lastBlock) hay += '\n';
-      lastBlock = block;
-      nodes.push(t);
-      starts.push(hay.length);
-      hay += t.data;
-    }
-    if (!nodes.length) continue;
-    // The text node holding a position in that string.
-    const at = (pos: number): number => {
-      let lo = 0;
-      let hi = nodes.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (starts[mid] <= pos) lo = mid;
-        else hi = mid - 1;
-      }
-      return lo;
-    };
-    re.lastIndex = 0;
-    for (let m = re.exec(hay); m; m = re.exec(hay)) {
-      const a = at(m.index);
-      const b = at(m.index + m[0].length - 1);
-      const from = m.index - starts[a];
-      const to = m.index + m[0].length - starts[b];
-      // In the gap between two blocks: not a place in the text.
-      if (from > nodes[a].length || to > nodes[b].length) continue;
-      const r = document.createRange();
-      r.setStart(nodes[a], from);
-      r.setEnd(nodes[b], to);
-      out.push(r);
-      if (out.length >= MAX) return out;
-    }
-  }
-  return out;
-}
 
 const canPaint = (): boolean => typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
 
@@ -85,6 +28,7 @@ function paint(ranges: Range[], current: number): void {
     return;
   }
   CSS.highlights.set(ALL, new Highlight(...ranges));
+  if (current < 0) return void CSS.highlights.delete(CURRENT);
   const cur = new Highlight(ranges[current]);
   cur.priority = 1;
   CSS.highlights.set(CURRENT, cur);
@@ -96,16 +40,26 @@ function unpaint(): void {
   CSS.highlights.delete(CURRENT);
 }
 
-/** The bar over a transcript. root is the transcript's scrolling element. */
-export function FindBar({ root }: { root: RefObject<HTMLElement> }) {
+/** Whether a match comes after a gap in the rows. */
+const after = (gap: HTMLElement, r: Range): boolean => !!(gap.compareDocumentPosition(r.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+/** The bar over a transcript. root is the transcript's scrolling element, missing the marks of the gaps in it, in order, and drawing whether there are any: rows that are still to come. */
+export function FindBar({ root, missing, drawing }: { root: RefObject<HTMLElement>; missing: () => HTMLElement[]; drawing: boolean }) {
   const nonce = useApp((s) => s.find);
   const close = useApp((s) => s.closeFind);
   const [query, setQuery] = useState('');
   const [count, setCount] = useState(0);
   const [current, setCurrent] = useState(0);
+  /** Whether the last look went through everything. Not `drawing`: that ends a moment before the count is the whole one. */
+  const [whole, setWhole] = useState(true);
   const input = useRef<HTMLInputElement>(null);
+  const [text] = useState(() => new FindText());
+  const seen = useRef<MutationObserver | null>(null);
   const ranges = useRef<Range[]>([]);
+  /** The match the reader is on. -1: not known yet, what is still to be drawn decides. */
   const index = useRef(0);
+  /** Steps asked for that need a row which is not there yet. */
+  const owed = useRef(0);
   const words = useRef('');
   words.current = query;
   /** What had the focus before the bar took it: it goes back there on close. */
@@ -133,34 +87,67 @@ export function FindBar({ root }: { root: RefObject<HTMLElement> }) {
     [root],
   );
 
+  /** Takes the owed steps, as far as what is drawn can tell. True when it took any. */
+  const walk = useCallback((): boolean => {
+    const found = ranges.current;
+    const n = found.length;
+    const gaps = missing();
+    const before = owed.current;
+    if (!n && !gaps.length) owed.current = 0;
+    while (owed.current && n && index.current >= 0) {
+      const by = Math.sign(owed.current);
+      const i = index.current;
+      const to = i + by;
+      if (gaps.length && (to < 0 || to >= n || gaps.some((g) => after(g, found[Math.max(i, to)]) && !after(g, found[Math.min(i, to)])))) break;
+      index.current = (to + n) % n;
+      owed.current -= by;
+    }
+    return !!n && owed.current !== before;
+  }, [missing]);
+
   /** Look again. fresh: new words, so start at the first match on screen or below; else stay on the match we were on. */
   const search = useCallback(
     (fresh: boolean): void => {
       const el = root.current;
-      const found = el ? findRanges(el, words.current) : [];
+      // What changed a moment ago and was not told yet.
+      if (seen.current) text.changed(seen.current.takeRecords());
+      const was = ranges.current[index.current];
+      const found = el ? text.ranges(el, words.current, MAX) : [];
       ranges.current = found;
+      if (fresh) owed.current = 0;
+      const first = fresh || index.current < 0;
       let i = Math.min(index.current, Math.max(0, found.length - 1));
-      if (fresh && el) {
+      if (first && el) {
         const top = el.getBoundingClientRect().top;
-        i = Math.max(0, found.findIndex((r) => r.getBoundingClientRect().bottom > top));
+        const below = missing().filter((g) => g.getBoundingClientRect().bottom > top);
+        const at = found.findIndex((r) => r.getBoundingClientRect().bottom > top);
+        // The first one of the thread when none is further down.
+        i = Math.max(0, at);
+        const gaps = at < 0 && !below.length ? missing() : below;
+        if (words.current && gaps.length && (!found[i] || (at < 0 && below.length) || gaps.some((g) => after(g, found[i])))) i = -1;
+      } else if (was) {
+        // More was drawn before it.
+        const same = found.findIndex((r) => r.startContainer === was.startContainer && r.startOffset === was.startOffset);
+        if (same >= 0) i = same;
       }
       index.current = i;
+      const moved = walk();
       setCount(found.length);
-      setCurrent(i);
-      paint(found, i);
-      if (fresh && found[i]) reveal(found[i]);
+      setWhole(!missing().length);
+      setCurrent(index.current);
+      paint(found, index.current);
+      if (((first && i >= 0) || moved) && found[index.current]) reveal(found[index.current]);
     },
-    [root, reveal],
+    [root, missing, reveal, walk, text],
   );
 
   const step = (by: 1 | -1): void => {
-    const n = ranges.current.length;
-    if (!n) return;
-    const i = (index.current + by + n) % n;
-    index.current = i;
-    setCurrent(i);
-    paint(ranges.current, i);
-    reveal(ranges.current[i]);
+    if (!ranges.current.length && !drawing) return;
+    owed.current += by;
+    if (!walk()) return;
+    setCurrent(index.current);
+    paint(ranges.current, index.current);
+    reveal(ranges.current[index.current]);
   };
 
   useEffect(() => search(true), [query, search]);
@@ -170,19 +157,26 @@ export function FindBar({ root }: { root: RefObject<HTMLElement> }) {
     const el = root.current;
     if (!el) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const mo = new MutationObserver(() => {
-      if (!words.current || timer) return;
+    const mo = new MutationObserver((records) => {
+      if (!text.changed(records) || !words.current || timer) return;
       timer = setTimeout(() => {
         timer = null;
         search(false);
       }, 180);
     });
     mo.observe(el, { subtree: true, childList: true, characterData: true });
+    seen.current = mo;
     return () => {
+      seen.current = null;
       mo.disconnect();
       if (timer) clearTimeout(timer);
     };
-  }, [root, search]);
+  }, [root, search, text]);
+
+  // All there now: the count is the whole one, and what waited for the rest is known.
+  useEffect(() => {
+    if (!drawing && words.current) search(false);
+  }, [drawing, search]);
 
   // Closed: the highlights go, and the focus returns to where it was.
   useEffect(
@@ -217,7 +211,7 @@ export function FindBar({ root }: { root: RefObject<HTMLElement> }) {
         spellCheck={false}
         className="w-[200px] bg-transparent px-1 py-1 text-xs text-white outline-none placeholder:text-white/30"
       />
-      <span className="min-w-[64px] shrink-0 px-1 text-right font-mono text-[10px] text-white/40">{!query ? '' : count ? `${current + 1} of ${count >= MAX ? `${MAX}+` : count}` : 'No matches'}</span>
+      <span className="min-w-[64px] shrink-0 px-1 text-right font-mono text-[10px] text-white/40">{!query ? '' : count ? `${current < 0 ? '…' : current + 1} of ${count >= MAX ? `${MAX}+` : whole ? count : `${count}+`}` : !whole ? 'Looking…' : 'No matches'}</span>
       <button onClick={() => step(-1)} disabled={!count} title="Previous (Shift+Enter)" className={btn}>
         <ChevronUp className="h-3.5 w-3.5" />
       </button>

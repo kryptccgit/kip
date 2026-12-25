@@ -2,7 +2,7 @@ import { SavedSummary } from '../SavedSummary';
 import { useEffect, useState } from 'react';
 import { Bot, Check, ChevronDown, ChevronRight, Cpu, KeyRound, Loader2, RefreshCw } from 'lucide-react';
 import { startsOnAuto } from '@shared/agentTiers';
-import { THEMES } from '@shared/look';
+import { PLAIN as NO_BACKDROP } from '@shared/look';
 import { TOKEN_PRESETS, tokenPresetOf, tokenPresetPatch, type TokenPresetId } from '@shared/tokenPresets';
 import { DEFAULT_CLAUDE, DEFAULT_ROUTING, firstModel } from '@shared/types';
 import { GitHubCard } from '../GitHubCard';
@@ -14,6 +14,10 @@ import { Toggle } from '../ui';
 import { ExperienceSwitch, useClaudeAccount, useOthersReady } from '../SimpleStart';
 import { ClaudeSignInButton } from '../ClaudeSignIn';
 import { TuneList } from '../TuneSetup';
+import { BackdropTiles } from './customize/BackdropTab';
+import { lookNow, setLook, useLook } from './customize/live';
+import { PresetGrid } from './customize/ProfilesTab';
+import { openCustomize } from './customize/tabs';
 import { FreeModels } from './FreeModels';
 import { LogsPanel } from './LogsSection';
 import { UpdateRows } from './UpdatesSection';
@@ -33,7 +37,7 @@ const PLAIN: Record<TokenPresetId, string> = {
   full: 'Uses the most. Nothing left out.',
   balanced: 'Good for almost everyone.',
   lean: 'Uses less. Very long chats are summarized sooner.',
-  saver: 'Uses the least. Turns off skills and browser control.',
+  saver: 'Uses the least. Turns off skills, browser control and using your apps.',
 };
 
 function Section({ n, title, note, children }: { n: number; title: string; note: string; children: React.ReactNode }) {
@@ -98,7 +102,7 @@ export function SimpleSettings() {
   const preset = tokenPresetOf(settings);
   const cap = settings.spendCap ?? { day: 0, month: 0 };
   const [capText, setCapText] = useState(cap.day ? String(cap.day) : '');
-  const theme = settings.look?.theme ?? 'krypt';
+  const bg = useLook().bg ?? NO_BACKDROP;
 
   return (
     <div>
@@ -275,18 +279,13 @@ export function SimpleSettings() {
         <TuneList />
       </Section>
 
-      <Section n={4} title="Look" note="The accent colour. Text size, fonts and the backdrop are in Appearance.">
-        <div className="flex flex-wrap items-center gap-2">
-          {THEMES.map((t) => (
-            <button key={t.id} onClick={() => void save({ look: { ...settings.look!, theme: t.id } })} title={t.name} className={cls('flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold', on(theme === t.id))}>
-              <span className="h-4 w-4 rounded-full" style={{ background: `linear-gradient(135deg, ${t.accent.join(', ')})` }} />
-              <span className="text-white/85">{t.name}</span>
-            </button>
-          ))}
-          <button onClick={() => openSettings('appearance')} className="ml-1 flex items-center gap-1 text-xs font-semibold text-white/55 hover:text-white">
-            Appearance <ChevronRight className="h-3 w-3" />
-          </button>
-        </div>
+      <Section n={4} title="Look" note="Make it yours. Each look is a profile: its colours, its backdrop and its home screen. Press one to use it, and Krypt to come back.">
+        <PresetGrid className="grid-cols-4 max-[1100px]:grid-cols-3" />
+        <div className="mb-2 mt-5 text-sm font-semibold text-white">What is behind everything</div>
+        <BackdropTiles bg={bg} change={(patch) => setLook({ bg: { ...(lookNow().bg ?? NO_BACKDROP), ...patch } })} />
+        <button onClick={() => openCustomize('profiles')} className="mt-3 flex items-center gap-1 text-xs font-semibold text-white/55 hover:text-white">
+          Your profiles, colours, layout, text size and home screens <ChevronRight className="h-3 w-3" />
+        </button>
       </Section>
 
       <Section n={5} title="Streaming and recording" note="Hide who you are while others can see your screen.">

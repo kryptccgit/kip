@@ -78,7 +78,7 @@ export function OverlaysTab() {
       {works && (<>
       <Heading note={`Kip at the top of the screen: what your threads are doing, approvals you can answer there, and Kip to ask. ${islandKey(MAC)} opens it from anywhere.`}>Kip&apos;s island</Heading>
       <div className="divide-y divide-white/[0.06]">
-        <Row label="Show the island" hint="Its own eye button tucks it away; the tray turns it off too.">
+        <Row label="Show the island" hint="Its own arrow button tucks it away; the tray turns it off too.">
           <Toggle on={settings.island} onChange={(v) => void save({ island: v })} />
         </Row>
         {settings.island && (
@@ -127,7 +127,7 @@ export function OverlaysTab() {
                 ]}
               />
             </Row>
-            <Row label="Hide the dock until needed" hint="Out of sight just off the edge until the mouse touches it (the dock's own eye button turns this on). It still comes out when a thread needs you.">
+            <Row label="Hide the dock until needed" hint="Out of sight just off the edge until the mouse touches it (the dock's own arrow button tucks it away). It still comes out when a thread needs you.">
               <Toggle on={!!settings.dockAutoHide} onChange={(v) => void save({ dockAutoHide: v })} />
             </Row>
           </>

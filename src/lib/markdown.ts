@@ -89,9 +89,24 @@ function mathAt(lines: string[], i: number): { text: string; closed: boolean; ne
   return { text: lines.slice(i, j).join('\n'), closed: false, next: j };
 }
 
-export function blocks(source: string): Block[] {
-  const lines = source.replace(/\r/g, '').split('\n');
-  const out: Block[] = [];
+export const blocks = (source: string): Block[] => read(source).list;
+
+/** A text as it was read, to read on from when more of it comes. */
+export interface Read {
+  text: string;
+  list: Block[];
+  /** Where the last block but one starts in the text. More text can still join the last two (a "-" that becomes a list's next item), never what is above them. */
+  from: number;
+}
+
+/** Read a text. With what was read of it before: only from the last two blocks on, so a long reply costs no more per piece than a short one. */
+export function read(source: string, was?: Read | null): Read {
+  const text = source.includes('\r') ? source.replace(/\r/g, '') : source;
+  const at = was?.from && text.startsWith(was.text.slice(0, was.from)) ? was.from : 0;
+  const lines = (at ? text.slice(at) : text).split('\n');
+  const out: Block[] = at ? was!.list.slice(0, -2) : [];
+  /** The line each new block starts on. */
+  const starts: number[] = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -99,6 +114,7 @@ export function blocks(source: string): Block[] {
       i++;
       continue;
     }
+    starts[out.length] = i;
     const fence = fenceOf(line);
     if (fence) {
       const body: string[] = [];
@@ -172,7 +188,9 @@ export function blocks(source: string): Block[] {
       out.push({ kind: 'para', text: body.join(' ') });
     }
   }
-  return out;
+  // Not known when the two that were read again became one: the next read starts over.
+  const line = starts[out.length - 2];
+  return { text, list: out, from: line === undefined ? 0 : lines.slice(0, line).reduce((n, l) => n + l.length + 1, at) };
 }
 
 /** Whether a block draws the same as the one that was there before (so a streaming reply redraws only its last block). */

@@ -110,7 +110,7 @@ const WHOLE_READ = (i: Record<string, unknown>): boolean => i.offset === undefin
 const BIG = 6000;
 
 /** What a turn paid for and did not need: a file read whole again with no change in between, and very long tool answers. Sizes at four characters a token. */
-export function wasteOf(items: Item[]): Waste[] {
+export function wasteOf(items: readonly Item[]): Waste[] {
   const out: Waste[] = [];
   const seen = new Map<string, { n: number; tokens: number; name: string; stale?: boolean }>();
   for (const it of items) {

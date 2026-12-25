@@ -175,6 +175,13 @@ function giveAgents(on: boolean, t?: string): boolean {
   store.saveConnectors(on && t ? [...rest, c] : rest);
   return true;
 }
+/** Agents have the linked account. */
+export const on = (): boolean => store.connectors().some((c) => c.id === CONNECTOR && c.enabled);
+/** For the Plugins page: a look at what is linked, nothing asked of GitHub. */
+export const check = (): Array<{ label: string; ok: boolean; note?: string }> => {
+  const l = link();
+  return [{ label: 'GitHub linked', ok: !!l, note: l ? l.login : 'Pick a sign-in, or paste a token.' }];
+};
 export async function agents(on: boolean): Promise<GitHubView> {
   if (on && store.connectors().some((c) => c.id !== CONNECTOR && c.name.toLowerCase() === 'github')) throw new Error('There is a GitHub connector already, under Connectors. Agents use that one.');
   giveAgents(on, on ? (await mine()).t : undefined);

@@ -1,9 +1,9 @@
 {
   "name": "krypt-agent",
   "productName": "Kip Agent",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "Kip Agent runs all your AI agents in one app: projects, threads, approvals and diffs, with Kip as chief of staff.",
-  "main": "dist-electron/main.js",
+  "main": "dist-electron/start.js",
   "homepage": "https://krypt.cc/kip",
   "author": {
     "name": "Krypt",
@@ -80,7 +80,7 @@
       "!dist-electron/**/*.map",
       "resources/krypt.ico",
       "resources/krypt.png",
-      "resources/kip-cli.mjs",
+      "resources/kip-*.mjs",
       "resources/desktop-helper.ps1",
       "resources/ocr-helper.ps1",
       "resources/speech-worker.cjs",
@@ -108,6 +108,7 @@
     "publish": null,
     "win": {
       "files": [
+        "package.json",
         "!node_modules/agent-desktop/bin/*{darwin,linux}*"
       ],
       "target": [
@@ -124,6 +125,7 @@
     "mac": {
       "executableName": "Kip Agent",
       "files": [
+        "package.json",
         "!node_modules/agent-desktop/bin/*{win32,linux}*"
       ],
       "target": [
@@ -149,6 +151,7 @@
     },
     "linux": {
       "files": [
+        "package.json",
         "!node_modules/agent-desktop/bin/*{win32,darwin}*"
       ],
       "target": [

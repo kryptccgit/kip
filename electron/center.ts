@@ -1,7 +1,5 @@
-import * as applog from './applog';
-import { BrowserWindow, globalShortcut, screen } from 'electron';
-import { openExternal } from './open';
-import { onEveryDesktop } from './overlays';
+import { globalShortcut, screen, type BrowserWindow } from 'electron';
+import { openOverlay, type OverlayDeps } from './overlays';
 import type { CenterState, CenterStatus } from '../shared/types';
 
 // The command center: a fourth window, see-through and on top, in the middle of the screen the mouse is on. One
@@ -14,13 +12,13 @@ import type { CenterState, CenterStatus } from '../shared/types';
 
 const SIZE = { w: 720, h: 540 };
 
-export interface CenterDeps {
-  preload: string;
-  load(win: BrowserWindow, hash: string): void;
+export interface CenterDeps extends OverlayDeps {
   state(): CenterState;
   /** The setting: off means no shortcut is taken and no window is kept. */
   on(): boolean;
   key(): string;
+  /** Said before it opens: after a start in the background, the rest of the app loads now. */
+  opening(): void;
   /** A test copy: everything runs, and the window never comes up on the person's screen. */
   quiet(): boolean;
   log(level: 'info' | 'warn' | 'error', msg: string): void;
@@ -69,50 +67,21 @@ function place(): void {
   win.setBounds({ x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + Math.max(0, (area.height - h) / 2 - area.height * 0.04)), width: w, height: h });
 }
 
-function make(): void {
+function made(w: BrowserWindow): void {
+  win = w;
   ready = false;
-  win = new BrowserWindow({
-    // Its own name: a recorder lists windows by title, and picked this see-through one for the app's.
-    title: 'Kip command center',
-    width: SIZE.w,
-    height: SIZE.h,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    alwaysOnTop: true,
-    show: false,
-    backgroundColor: '#00000000',
-    webPreferences: { preload: deps.preload, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
-  });
-  win.on('page-title-updated', (e) => e.preventDefault());
-  // Never the main window's zoom (Settings, Appearance, Size).
-  win.webContents.setZoomMode('isolated');
-  applog.watch(win.webContents, 'center');
-  win.setAlwaysOnTop(true, 'screen-saver');
-  onEveryDesktop(win);
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void openExternal(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
   // A click anywhere else puts it away.
-  win.on('blur', close);
-  win.on('closed', () => {
+  w.on('blur', close);
+  w.on('closed', () => {
+    if (win !== w) return;
     win = null;
     ready = false;
     up = false;
   });
-  win.webContents.once('did-finish-load', () => {
+  w.webContents.once('did-finish-load', () => {
     ready = true;
     if (up) reveal();
   });
-  deps.load(win, 'center');
 }
 
 function reveal(): void {
@@ -128,8 +97,9 @@ function reveal(): void {
 
 export function open(): void {
   if (!deps.on()) return;
+  deps.opening();
   up = true;
-  if (!win) make();
+  if (!win) openOverlay(deps, 'center', { title: 'Kip command center', width: SIZE.w, height: SIZE.h }, () => deps.on() && !win, made);
   else if (ready) reveal();
 }
 

@@ -3,7 +3,8 @@ import { ArrowLeftRight, Columns2, Loader2, X } from 'lucide-react';
 import { KIP, type Decision } from '@shared/types';
 import { useApp } from '../state/store';
 import { Transcript } from './Transcript';
-import { ResizeHandle, roomRight, usePanelSize } from './Resize';
+import { ResizeHandle, usePanelSize } from './Resize';
+import { usePanel } from '../lib/shell';
 import { cls } from '../lib/format';
 import { matchKey } from '../lib/keys';
 import { Composer } from './Composer';
@@ -13,6 +14,7 @@ import { Composer } from './Composer';
 
 export function BesidePanel({ tid, mainTid, onClose }: { tid: string; mainTid: string; onClose: () => void }) {
   const [width, setWidth, resetWidth] = usePanelSize('beside', Math.min(window.innerWidth * 0.46, 640));
+  const panel = usePanel();
   const view = useApp((s) => s.views[tid]);
   const running = useApp((s) => !!s.running[tid]);
   const threads = useApp((s) => s.threads);
@@ -45,9 +47,9 @@ export function BesidePanel({ tid, mainTid, onClose }: { tid: string; mainTid: s
   };
   const btn = 'flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-white/60 hover:bg-white/10 hover:text-white';
   return (
-    <div data-beside-panel tabIndex={-1} onKeyDown={onKey} style={{ width }} className="glass-card relative z-10 flex h-full min-w-[320px] shrink flex-col overflow-hidden rounded-none border-y-0 border-r-0 outline-none">
-      <ResizeHandle side="left" size={width} set={setWidth} reset={resetWidth} min={300} max={roomRight} label="Second thread" />
-      <div className={cls('flex h-[52px] shrink-0 items-center gap-2 border-b border-white/[0.06] px-3', window.krypt.platform === 'darwin' ? '' : 'pr-[150px]')}>
+    <div data-beside-panel tabIndex={-1} onKeyDown={onKey} style={{ width, ...panel.style }} className={cls('glass-card relative z-10 flex h-full min-w-[320px] shrink flex-col overflow-hidden rounded-none outline-none', panel.border)}>
+      <ResizeHandle side={panel.handle} size={width} set={setWidth} reset={resetWidth} min={300} max={panel.room} label="Second thread" />
+      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-white/[0.06] pl-[max(0.75rem,var(--win-l,0px))] pr-[max(0.75rem,var(--win-r,150px))]">
         <Columns2 className="h-3.5 w-3.5 shrink-0 text-krypt-purple" />
         <select
           className="input min-w-0 flex-1 py-1 text-xs"

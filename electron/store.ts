@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_CLAUDE, firstModel, DEFAULT_ROUTING, DEFAULT_SETTINGS, KIP, type Automation, type Connector, type Item, type Project, type ProviderConfig, type Settings, type ThreadMeta, type Tier } from '../shared/types';
+import { isDeepStrictEqual } from 'node:util';
+import { DEFAULT_CLAUDE, firstModel, DEFAULT_ROUTING, DEFAULT_SETTINGS, KIP, type Automation, type CommandInfo, type Connector, type Item, type Project, type ProviderConfig, type Settings, type ThreadMeta, type Tier } from '../shared/types';
 import { startsOnAuto } from '../shared/agentTiers';
 import { PRESET_OWNED, PROVIDER_PRESETS } from '../shared/presets';
 import { tunedOf } from '../shared/tune';
@@ -11,12 +12,17 @@ import { CONTEXT_KNOBS, SAVE_KNOBS, TOKEN_PRESETS, tokenPresetOf } from '../shar
 import { appFolder } from './datadir';
 import * as secrets from './secrets';
 import { readJson, writeJson } from './safefile';
+import * as disk from './transcriptfile';
+import * as tail from './tail';
 
 // Plain JSON on disk under userData. Writes are atomic (tmp + rename) and the
 // transcripts are debounced: a streaming reply changes them many times a second.
+// A long one is not written whole each time: what changed goes to its tail (tail.ts).
+// The index is written at once, but for what MAY_WAIT names, which goes with the next debounced save.
 
 const root = (): string => path.join(app.getPath('userData'), 'data');
 const threadsDir = (): string => path.join(root(), 'threads');
+const fileOf = (tid: string): string => disk.fileOf(threadsDir(), tid);
 
 interface Index {
   projects: Project[];
@@ -26,21 +32,114 @@ interface Index {
   automations: Automation[];
 }
 
+/**
+ * On disk each slash command list is written once and threads point at it: an agent tells every thread the same one,
+ * which was nine tenths of the file, and the file is written on every change.
+ */
+interface OnDisk extends Omit<Index, 'threads'> {
+  threads: Array<ThreadMeta & { commandsAt?: number }>;
+  commandLists?: CommandInfo[][];
+  /** Threads whose transcript holds nothing that waits for an answer, so what waits is found without reading them all. */
+  settled?: string[];
+  /** Threads that were being written to. Their `updatedAt` here may be behind: load() takes the time of their file. */
+  writing?: string[];
+}
+
 let index: Index = { projects: [], threads: [], settings: { ...DEFAULT_SETTINGS }, providers: [], automations: [] };
 const transcripts = new Map<string, Item[]>();
-const dirty = new Set<string>();
+/** Transcripts to save, with the places of the items that changed. null: the whole of it. */
+const dirty = new Map<string, Set<number> | null>();
+/** Long transcripts this run wrote whole: their next words can go to a tail. */
+const bases = new Map<string, tail.Base>();
+/** Threads with a tail on disk. One not in `bases` is left from a run that was killed. */
+const tails = new Set<string>();
+/** When a tail goes into its transcript, where that is not once it is quiet: soon after a turn ends or waits, later after it failed. */
+const foldAt = new Map<string, number>();
+/** Threads with an older tail kept aside (tail.ts). */
+const kept = new Set<string>();
+let settled = new Set<string>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+/** Something in the index is not on disk yet and goes with the next save (more than a time `writing` covers). */
+let indexWaits = false;
+/** Threads the index on disk names as being written to, and when they last were: while they are, their words need no index write. */
+const writing = new Map<string, number>();
+const WRITING_MS = 60_000;
+
+/**
+ * What may reach the disk up to 800 ms late, as the transcript does. Each is shown only, worked out again at the next
+ * start, or settled before a session exists, whose id is written at once and takes the rest along. Everything else (a
+ * session id, a queue, a wait, a goal, a mode, `seen`, which keeps a turn from being counted twice) is on disk before
+ * updateThread returns. Add a field here only when losing it is no worse than losing the last words of a reply.
+ */
+const MAY_WAIT: ReadonlySet<string> = new Set<keyof ThreadMeta>(['costUsd', 'context', 'cacheMs', 'tasks', 'commands', 'unread', 'check', 'turnSnap', 'tuned', 'memBlock', 'memTold', 'smallCode', 'brainTold', 'fitTold']);
 
 export function load(): void {
-  const raw = readJson<Partial<Index>>(path.join(root(), 'index.json'), {}, (m) => console.warn(m));
+  const raw = readJson<Partial<OnDisk>>(path.join(root(), 'index.json'), {}, (m) => console.warn(m));
   index = {
     projects: raw.projects ?? [],
-    threads: raw.threads ?? [],
+    threads: withCommands(raw.threads ?? [], raw.commandLists ?? []),
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
     providers: mergePresets(raw.providers ?? []),
     automations: raw.automations ?? [],
   };
+  settled = new Set(raw.settled);
+  indexWaits = false;
+  writing.clear();
+  for (const m of [transcripts, dirty, bases, tails]) m.clear();
+  findTails();
+  for (const tid of raw.writing ?? []) caughtUp(tid);
   movePresets(raw.settings);
+}
+
+/** The app died while this thread was written to: it was last used when its file was. */
+function caughtUp(tid: string): void {
+  const t = thread(tid);
+  if (!t || !/^[\w-]+$/.test(tid)) return;
+  for (const f of tails.has(tid) ? [fileOf(tid), tail.tailOf(fileOf(tid))] : [fileOf(tid)]) {
+    try {
+      t.updatedAt = Math.max(t.updatedAt, Math.min(Date.now(), Math.round(fs.statSync(f).mtimeMs)));
+    } catch {
+      /* never written */
+    }
+  }
+}
+
+/** Tails left by a run that was killed: read with their transcript, and written into it soon. */
+function findTails(): void {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(threadsDir());
+  } catch {
+    /* no threads yet */
+  }
+  for (const f of names) {
+    const old = tail.keptOf(f);
+    if (old) kept.add(old);
+    if (!f.endsWith('.tail')) continue;
+    const tid = f.slice(0, -5);
+    if (thread(tid)) {
+      tails.add(tid);
+      foldAt.set(tid, Date.now() + START_MS);
+    }
+    // Of a thread that was removed.
+    else if (!names.includes(`${tid}.json`)) tail.drop(fileOf(tid));
+  }
+  foldSoon();
+}
+
+/** Every thread with the same commands holds the same list, also when it travels to the window. */
+function withCommands(threads: OnDisk['threads'], lists: CommandInfo[][]): ThreadMeta[] {
+  // An index from before the lists were kept apart has them on the threads.
+  const known = new Map<string, CommandInfo[]>();
+  return threads.map(({ commandsAt, ...t }) => {
+    if (t.commands) {
+      const key = JSON.stringify(t.commands);
+      if (!known.has(key)) known.set(key, t.commands);
+      return { ...t, commands: known.get(key) };
+    }
+    const list = commandsAt === undefined ? undefined : lists[commandsAt];
+    return list ? { ...t, commands: list } : t;
+  });
 }
 
 /**
@@ -54,6 +153,8 @@ export function load(): void {
  * sat exactly on what the app set before (Opus 5.5; Haiku, Sonnet 5.5, Opus 5.5) moves up. Someone who picked Opus 5.5
  * by hand looks the same and moves too; any other pick stays, and threads keep the model they are on.
  * 7 (2026-12-22): Batch reads left the Lean and Saver presets: measured, it made tasks dearer (.claude/rules/savers.md).
+ * 8 (2026-12-23): Kip starts with the computer, in the tray, unless turned off. Off was the default before and is saved
+ * with the rest, so it can't be told from a choice: everyone moves once, and what they pick from then on stays.
  */
 function movePresets(saved: Partial<Settings> | undefined): void {
   const s = index.settings;
@@ -61,14 +162,15 @@ function movePresets(saved: Partial<Settings> | undefined): void {
   // A new install starts on the current defaults: mark it, or its next launch would take the person's own choices
   // for old defaults. Every later save writes the mark.
   if (!saved) {
-    s.presetRev = 7;
+    s.presetRev = 8;
     return;
   }
-  if (had >= 7) return;
+  if (had >= 8) return;
+  s.openAtLogin = true;
   if (had < 6) moveModels(s, saved, had);
   // Sat on Lean or Saver as they were: stays on it, without the batch tool. Turned on by hand beside other knobs, it stays.
-  if (s.lookTool && ['lean', 'saver'].includes(tokenPresetOf({ ...s, lookTool: false }) ?? '')) s.lookTool = false;
-  s.presetRev = 7;
+  if (had < 7 && s.lookTool && ['lean', 'saver'].includes(tokenPresetOf({ ...s, lookTool: false }) ?? '')) s.lookTool = false;
+  s.presetRev = 8;
   saveIndex();
 }
 
@@ -130,7 +232,24 @@ function mergePresets(saved: ProviderConfig[]): ProviderConfig[] {
   return out;
 }
 
-const saveIndex = (): void => writeJson(path.join(root(), 'index.json'), index);
+function saveIndex(): void {
+  const lists = new Map<CommandInfo[], number>();
+  const threads = index.threads.map(({ commands, ...t }): OnDisk['threads'][number] => {
+    if (!commands) return t;
+    if (!lists.has(commands)) lists.set(commands, lists.size);
+    return { ...t, commandsAt: lists.get(commands) };
+  });
+  // Quiet for a while: the time written now is its last.
+  for (const [tid, at] of writing) if (!dirty.has(tid) && Date.now() - at > WRITING_MS) writing.delete(tid);
+  const all: OnDisk = { ...index, threads, commandLists: [...lists.keys()], settled: [...settled], ...(writing.size ? { writing: [...writing.keys()] } : {}) };
+  indexWaits = true;
+  try {
+    writeJson(path.join(root(), 'index.json'), all);
+    indexWaits = false;
+  } finally {
+    if (indexWaits) saveSoon(5000);
+  }
+}
 
 export const id = (): string => crypto.randomUUID();
 
@@ -289,6 +408,14 @@ export function addScratch(): Project {
   return p;
 }
 
+/** A scratch chat in a folder of the person's own (the kip command, in a folder that is no project). Nothing here ever removes that folder: `madeForScratch`. */
+export function addLoose(dir: string): Project {
+  const p: Project = { id: id(), name: path.basename(dir) || dir, path: dir, createdAt: Date.now(), scratch: true };
+  index.projects.push(p);
+  saveIndex();
+  return p;
+}
+
 /** Where the usage scan keeps its folders. */
 export const scanRoot = (): string => path.join(app.getPath('userData'), 'scan');
 
@@ -347,14 +474,26 @@ export function removeProject(pid: string): void {
 // ── Threads ───────────────────────────────────────────────────────────────
 /** Every thread a person or an agent may see. The usage scan's own runs are left out: ask for one by id (`thread`). */
 export const threads = (): ThreadMeta[] => (index.threads.some((t) => t.scan) ? index.threads.filter((t) => !t.scan) : index.threads);
-export const thread = (tid: string): ThreadMeta | undefined => index.threads.find((t) => t.id === tid);
+/** The threads by id, made again once the list is another one or longer (an id never changes, and nothing swaps one in its place). Looked through each time, thousands of them held the start up. */
+let byId = new Map<string, ThreadMeta>();
+let byIdOf: ThreadMeta[] | null = null;
+let byIdLength = 0;
+export function thread(tid: string): ThreadMeta | undefined {
+  if (byIdOf !== index.threads || byIdLength !== index.threads.length) {
+    byId = new Map();
+    for (const t of index.threads) if (!byId.has(t.id)) byId.set(t.id, t);
+    byIdOf = index.threads;
+    byIdLength = index.threads.length;
+  }
+  return byId.get(tid);
+}
 
 /** A new thread that starts as a copy of another's settings. */
 export function cloneThread(src: ThreadMeta, patch: Partial<ThreadMeta>): ThreadMeta {
   const now = Date.now();
   // memTold: the copy may end before a memory note went, so it is told again.
   // A copy is a thread of its own in the sidebar: not snoozed, not unread, not one of a compare set. It stays in the folder.
-  const t: ThreadMeta = { ...structuredClone(src), id: id(), createdAt: now, updatedAt: now, costUsd: 0, pinned: false, memTold: undefined, goal: undefined, wait: undefined, snoozeUntil: undefined, unread: undefined, linkFrom: undefined, compare: undefined, browserProfile: undefined, ...patch };
+  const t: ThreadMeta = { ...structuredClone(src), commands: src.commands, id: id(), createdAt: now, updatedAt: now, costUsd: 0, pinned: false, memTold: undefined, goal: undefined, wait: undefined, snoozeUntil: undefined, unread: undefined, linkFrom: undefined, compare: undefined, browserProfile: undefined, ...patch };
   index.threads.unshift(t);
   transcripts.set(t.id, []);
   saveIndex();
@@ -393,11 +532,25 @@ export function createThread(projectId: string): ThreadMeta {
   return t;
 }
 
+/** The list another thread already holds, when it is the same. */
+function sameList(list: CommandInfo[]): CommandInfo[] {
+  for (const l of new Set(index.threads.map((t) => t.commands))) if (l && l !== list && isDeepStrictEqual(l, list)) return l;
+  return list;
+}
+
 export function updateThread(tid: string, patch: Partial<ThreadMeta>): ThreadMeta | undefined {
   const t = thread(tid);
   if (!t) return undefined;
+  const keys = Object.keys(patch) as Array<keyof ThreadMeta>;
+  // The same value again changes nothing. The same list or object may have been changed in place.
+  const changed = keys.filter((k) => (t[k] === patch[k] ? typeof t[k] === 'object' && t[k] !== null : !isDeepStrictEqual(t[k], patch[k])));
   Object.assign(t, patch);
-  saveIndex();
+  if (patch.commands) t.commands = sameList(patch.commands);
+  if (changed.some((k) => !MAY_WAIT.has(k))) saveIndex();
+  else if (changed.length) {
+    indexWaits = true;
+    saveSoon();
+  }
   return t;
 }
 
@@ -405,21 +558,40 @@ export function removeThread(tid: string, save = true): void {
   index.threads = index.threads.filter((t) => t.id !== tid);
   transcripts.delete(tid);
   dirty.delete(tid);
+  settled.delete(tid);
+  heard?.gone(tid);
+  writing.delete(tid);
+  bases.delete(tid);
+  foldAt.delete(tid);
   if (/^[\w-]+$/.test(tid)) {
-    try { fs.rmSync(path.join(threadsDir(), `${tid}.json`), { force: true }); } catch { /* gone */ }
+    if (tails.delete(tid)) tail.drop(fileOf(tid));
+    if (kept.delete(tid)) tail.dropKept(fileOf(tid));
+    try { fs.rmSync(fileOf(tid), { force: true }); } catch { /* gone */ }
   }
   if (save) saveIndex();
 }
 
 // ── Transcripts ───────────────────────────────────────────────────────────
-export function items(tid: string): Item[] {
+let heard: { wrote(tid: string): void; gone(tid: string): void } | undefined;
+/** For the copy search keeps (search.ts): a transcript was written; a thread was removed, or its transcript replaced. */
+export function onTranscript(fn: typeof heard): void {
+  heard = fn;
+}
+
+/** A transcript that says more than its .json does. Undefined when the file has it all. */
+export const unsaved = (tid: string): ReadonlyArray<Readonly<Item>> | undefined => (dirty.has(tid) || tails.has(tid) ? items(tid) : undefined);
+
+/** To read only, for good: a change goes through upsertItem, setItems or addText, or it is not saved. */
+export const items = (tid: string): ReadonlyArray<Readonly<Item>> => own(tid);
+
+function own(tid: string): Item[] {
   let list = transcripts.get(tid);
   if (list) {
     // Most recently used last, for evict().
     transcripts.delete(tid);
     transcripts.set(tid, list);
   } else {
-    list = readJson<Item[]>(path.join(threadsDir(), `${tid}.json`), []);
+    list = tails.has(tid) ? tail.read(fileOf(tid), () => kept.add(tid)) : readJson<Item[]>(fileOf(tid), []);
     // A run can't survive a restart: anything left waiting is over.
     for (const it of list) {
       if (it.kind === 'tool' && it.status === 'running') it.status = 'error';
@@ -432,36 +604,71 @@ export function items(tid: string): Item[] {
       if (it.kind === 'handover' && it.status === 'pending') it.status = 'declined';
     }
     transcripts.set(tid, list);
+    noteWaits(tid, list);
   }
   return list;
 }
 
+/** Keeps `settled`. True when the thread was in it and something waits there now. */
+function noteWaits(tid: string, list: Item[]): boolean {
+  if (list.some((it) => (it as { status?: string }).status === 'pending')) return settled.delete(tid);
+  settled.add(tid);
+  return false;
+}
+
+/** Whether something in this thread may wait for an answer. False without reading its transcript from disk. */
+export const mayWait = (tid: string): boolean => transcripts.has(tid) || !settled.has(tid);
+
+/** The item an answer streams into is the last one: looked at first, a long thread is not searched for every word. */
+const indexOf = (list: readonly Item[], itemId: string): number => (list[list.length - 1]?.id === itemId ? list.length - 1 : list.findIndex((x) => x.id === itemId));
+
 export function upsertItem(tid: string, item: Item): void {
-  const list = items(tid);
-  const i = list.findIndex((x) => x.id === item.id);
+  const list = own(tid);
+  const i = indexOf(list, item.id);
   if (i >= 0) list[i] = item;
   else list.push(item);
-  markDirty(tid);
+  touch(tid, i >= 0 ? i : list.length - 1);
 }
 
 /** Replace a thread's whole transcript (a rewind, a fork). */
-export function setItems(tid: string, list: Item[]): void {
-  transcripts.set(tid, list);
-  markDirty(tid);
+export function setItems(tid: string, list: ReadonlyArray<Readonly<Item>>): void {
+  if (transcripts.get(tid)?.length) heard?.gone(tid);
+  transcripts.set(tid, [...list]);
+  touch(tid, null);
 }
 
-export function findItem(tid: string, itemId: string): Item | undefined {
-  return items(tid).find((x) => x.id === itemId);
+export function findItem(tid: string, itemId: string): Readonly<Item> | undefined {
+  const list = items(tid);
+  return list[indexOf(list, itemId)];
 }
 
-export function markDirty(tid: string): void {
-  dirty.add(tid);
+/** More of an answer or a thought. The one change made in place: tail.ts says so in the log when it finds another. */
+export function addText(tid: string, itemId: string, text: string): boolean {
+  const list = own(tid);
+  const i = indexOf(list, itemId);
+  const it = list[i];
+  if (it?.kind !== 'text' && it?.kind !== 'thinking') return false;
+  it.text += text;
+  touch(tid, i);
+  return true;
+}
+
+/** `at`: the item's place, null for the whole transcript. */
+function touch(tid: string, at: number | null): void {
+  const places = dirty.get(tid);
+  if (at === null || at < 0) dirty.set(tid, null);
+  else if (places) places.add(at);
+  else if (places === undefined) dirty.set(tid, new Set([at]));
   const t = thread(tid);
   if (t) t.updatedAt = Date.now();
-  if (!flushTimer) flushTimer = setTimeout(flush, 800);
+  saveSoon();
 }
 
-/** How many transcripts stay in memory. A search reads every thread; they don't all need to stay. */
+function saveSoon(ms = 800): void {
+  if (!flushTimer) flushTimer = setTimeout(() => save(false), ms);
+}
+
+/** How many transcripts stay in memory. */
 const KEEP_TRANSCRIPTS = 40;
 
 /** Drop the least recently used transcripts that are saved and settled (nothing running or waiting): they reload from disk. */
@@ -472,34 +679,136 @@ export function evict(): void {
     // Saved, and quiet for a while: a working thread's items may be held by the runtime while it streams.
     if (dirty.has(tid) || Date.now() - (thread(tid)?.updatedAt ?? 0) < 15 * 60_000) continue;
     const live = list.some((it) => (it.kind === 'tool' && it.status === 'running') || ((it.kind === 'approval' || it.kind === 'question' || it.kind === 'plan' || it.kind === 'handover' || it.kind === 'memory' || it.kind === 'checkpoint' || it.kind === 'secret') && (it as { status?: string }).status === 'pending'));
-    if (!live) transcripts.delete(tid);
+    if (live) continue;
+    transcripts.delete(tid);
+    bases.delete(tid);
   }
 }
 
-export function flush(): void {
+function trySaveIndex(): void {
+  try {
+    saveIndex();
+  } catch (e) {
+    console.warn(`index not saved: ${(e as Error).message}`);
+  }
+}
+
+/** Everything on disk now: before a sleep, or once a thread was made from another. */
+export const flush = (): void => save(true);
+
+/** The same before a quit, with no tail left behind: an older version finds everything too. */
+export function close(): void {
+  for (const tid of new Set([...tails, ...dirty.keys()])) {
+    try {
+      own(tid);
+      if (!dirty.has(tid)) dirty.set(tid, new Set());
+    } catch (e) {
+      console.warn(`thread ${tid} keeps its tail: ${(e as Error).message}`);
+    }
+  }
+  save(true, true);
+}
+
+/** Saves a transcript: what changed goes to its tail, or the whole of it is written. */
+function put(tid: string, places: Set<number> | null, fold = false): void {
+  const list = transcripts.get(tid);
+  if (!list) return;
+  const base = bases.get(tid);
+  if (base && places && !fold && !tail.full(base)) {
+    try {
+      tails.add(tid);
+      tail.add(fileOf(tid), base, [...places].map((i) => [i, list[i]]));
+      foldSoon();
+      return;
+    } catch (e) {
+      console.warn(`thread ${tid} is written whole: ${(e as Error).message}`);
+    }
+  }
+  bases.delete(tid);
+  const next = tail.whole(fileOf(tid), list, tails.has(tid), base && places ? { base, changed: places } : undefined);
+  if (next) bases.set(tid, next);
+  foldAt.delete(tid);
+  if (tails.has(tid) && tail.drop(fileOf(tid))) tails.delete(tid);
+  heard?.wrote(tid);
+}
+
+/** A tail goes into its transcript once no line came for this long; */
+const QUIET_MS = 10_000;
+/** this long after its turn ended or began to wait, when the rest of what a turn's end sets off is over; */
+const REST_MS = 3000;
+/** and this long after a start, when it was left by a run that was killed. */
+const START_MS = 5000;
+let foldTimer: ReturnType<typeof setTimeout> | null = null;
+const foldsAt = (tid: string): number => foldAt.get(tid) ?? (bases.get(tid)?.last ?? 0) + QUIET_MS;
+
+function foldSoon(): void {
+  if (foldTimer) clearTimeout(foldTimer);
+  foldTimer = null;
+  if (!tails.size) return;
+  // Not two within a second: a long transcript written whole holds everything up for a moment.
+  foldTimer = setTimeout(fold, Math.max(1000, Math.min(...[...tails].map(foldsAt)) - Date.now()));
+  foldTimer.unref();
+}
+
+/** A turn began or ended here. */
+export function turn(tid: string, on: boolean): void {
+  if (on) foldAt.delete(tid);
+  else if (tails.has(tid) || dirty.has(tid)) foldAt.set(tid, Date.now() + REST_MS);
+  foldSoon();
+}
+
+function fold(): void {
+  const tid = [...tails].find((t) => !dirty.has(t) && foldsAt(t) <= Date.now());
+  if (tid)
+    try {
+      own(tid);
+      // Written into it already, only the tail could not be removed then.
+      if (bases.get(tid)?.tail !== 0) put(tid, new Set(), true);
+      else if (tail.drop(fileOf(tid))) tails.delete(tid);
+      if (tails.has(tid)) foldAt.set(tid, Date.now() + QUIET_MS);
+    } catch (e) {
+      console.warn(`thread ${tid} keeps its tail: ${(e as Error).message}`);
+      foldAt.set(tid, Date.now() + QUIET_MS);
+    }
+  foldSoon();
+}
+
+/** `all` false: the save while threads work. The index is left alone when all that changed in it is when they were last used. */
+function save(all: boolean, fold = false): void {
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = null;
-  // One file another program holds must not stop the rest: what could not be written stays dirty for the next flush.
-  const left = new Set<string>();
-  for (const tid of dirty) {
+  // The index first where something began to wait: if the app dies between the two, the thread is still looked at.
+  let began = false;
+  let index = all && (dirty.size > 0 || writing.size > 0);
+  for (const tid of dirty.keys()) {
     const list = transcripts.get(tid);
+    if (!list) continue;
+    const was = settled.has(tid);
+    if (noteWaits(tid, list)) {
+      began = true;
+      foldAt.set(tid, Date.now() + REST_MS);
+    }
+    if (!writing.has(tid) || was !== settled.has(tid)) index = true;
+    writing.set(tid, Date.now());
+  }
+  if (began) {
+    trySaveIndex();
+    if (!indexWaits) index = all;
+  }
+  // One file another program holds must not stop the rest: what could not be written stays dirty for the next save.
+  const left = new Set<string>();
+  for (const [tid, places] of dirty) {
     try {
-      if (list) writeJson(path.join(threadsDir(), `${tid}.json`), list, { backup: false });
+      put(tid, places, fold);
     } catch (e) {
       left.add(tid);
       console.warn(`thread ${tid} not saved: ${(e as Error).message}`);
     }
   }
-  if (dirty.size) {
-    try {
-      saveIndex();
-    } catch (e) {
-      console.warn(`index not saved: ${(e as Error).message}`);
-      if (!left.size) left.add('');
-    }
-  }
   dirty.clear();
-  for (const tid of left) dirty.add(tid);
-  if (left.size && !flushTimer) flushTimer = setTimeout(flush, 5000);
+  for (const tid of left) dirty.set(tid, null);
+  if (all) for (const tid of writing.keys()) if (!left.has(tid)) writing.delete(tid);
+  if (index || indexWaits) trySaveIndex();
+  if (left.size) saveSoon(5000);
   evict();
 }

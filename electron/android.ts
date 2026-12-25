@@ -16,6 +16,7 @@ import { nativeImage } from 'electron';
 import { z } from 'zod';
 import { KIP, type AndroidState } from '../shared/types';
 import { fence } from './automations';
+import * as live from './live';
 import * as mcphost from './mcphost';
 import * as ocr from './ocr';
 import * as recording from './recording';
@@ -270,7 +271,7 @@ let recStarting: string | null = null;
 /** A recording that stopped by itself at its limit, kept to tell its thread when it asks to stop. */
 const ended = new Map<string, Promise<Result>>();
 
-async function capture(tid: string, serial: string): Promise<{ shot: Shot; jpeg: Buffer }> {
+async function grab(serial: string): Promise<{ shot: Shot; jpeg: Buffer }> {
   const r = await adb(serial, ['exec-out', 'screencap', '-p'], 30_000);
   if (!r.ok || r.out.length < 100) throw new Error(`The device sent no picture. ${r.err.slice(0, 160)}`);
   let img = nativeImage.createFromBuffer(r.out);
@@ -281,8 +282,13 @@ async function capture(tid: string, serial: string): Promise<{ shot: Shot; jpeg:
   if (scale < 1) img = img.resize({ width: Math.round(full.width * scale), height: Math.round(full.height * scale) });
   const size = img.getSize();
   const shot = { serial, w: size.width, h: size.height, scale: size.width / full.width };
-  shots.set(tid, shot);
   return { shot, jpeg: img.toJPEG(75) };
+}
+/** The picture the agent gets: its taps count in its pixels. */
+async function capture(tid: string, serial: string): Promise<{ shot: Shot; jpeg: Buffer }> {
+  const r = await grab(serial);
+  shots.set(tid, r.shot);
+  return r;
 }
 
 interface Node {
@@ -348,6 +354,16 @@ function defineTools(tid: string, register: Reg): void {
     return { x: Math.round(x / s.scale), y: Math.round(y / s.scale) };
   };
 
+  /** For a person who watches Live: the screen a moment after a step. The agent's own picture stays the one it counts in. */
+  const show = (serial: string, label: string, x?: number, y?: number): void => {
+    const s = shots.get(tid);
+    live.picture(tid, label, async () => {
+      await new Promise((ok) => setTimeout(ok, 500));
+      const { jpeg } = await grab(serial);
+      return { jpeg, ...(s && x !== undefined && y !== undefined ? { mark: { x: x / s.w, y: y / s.h, w: 0, h: 0 } } : {}) };
+    });
+  };
+
   register('start', { description: 'Start the Android emulator the person picked and wait until Android has finished starting (a minute or two). Does nothing when one is already running.' }, async () =>
     guard(async () => {
       const up = (await devices()).filter(usable);
@@ -395,6 +411,7 @@ function defineTools(tid: string, register: Reg): void {
       const serial = await target();
       const p = point(serial, a.x, a.y);
       await sh(serial, a.hold_ms ? `input swipe ${p.x} ${p.y} ${p.x} ${p.y} ${Math.round(a.hold_ms)}` : `input tap ${p.x} ${p.y}`);
+      show(serial, a.hold_ms ? 'Hold' : 'Tap', a.x, a.y);
       return text(`${a.hold_ms ? 'Held' : 'Tapped'} ${Math.round(a.x)}, ${Math.round(a.y)}. Take a screenshot to see what happened.`);
     }),
   );
@@ -405,6 +422,7 @@ function defineTools(tid: string, register: Reg): void {
       const p = point(serial, a.x, a.y);
       const t = point(serial, a.to_x, a.to_y);
       await sh(serial, `input swipe ${p.x} ${p.y} ${t.x} ${t.y} ${Math.round(a.ms ?? 300)}`);
+      show(serial, 'Swipe', a.to_x, a.to_y);
       return text('Swiped. Take a screenshot to see what happened.');
     }),
   );
@@ -422,6 +440,7 @@ function defineTools(tid: string, register: Reg): void {
         for (const piece of lines[i].split(/(?<=%)(?=s)/)) if (piece) await sh(serial, `input text ${q(piece.replace(/ /g, '%s'))}`, 30_000);
         if (i < lines.length - 1) await sh(serial, 'input keyevent 66');
       }
+      show(serial, 'Type');
       return text(`Typed ${a.text.length} characters.`);
     }),
   );
@@ -430,7 +449,9 @@ function defineTools(tid: string, register: Reg): void {
     guard(async () => {
       const code = KEYS[a.name.toLowerCase().replace(/[ -]/g, '_')];
       if (code === undefined) return fail(`No such key. Use one of: ${Object.keys(KEYS).join(', ')}.`);
-      await sh(await target(), `input keyevent ${code}`);
+      const serial = await target();
+      await sh(serial, `input keyevent ${code}`);
+      show(serial, `Press ${a.name}`);
       return text(`Pressed ${a.name}.`);
     }),
   );
@@ -446,8 +467,10 @@ function defineTools(tid: string, register: Reg): void {
   register('launch', { description: 'Open an installed app by its package name (see apps).', inputSchema: { package: z.string().min(3).max(200) } }, async (a: { package: string }) =>
     guard(async () => {
       if (!PACKAGE.test(a.package)) return fail('That is not a package name (like com.example.app).');
-      const out = await sh(await target(), `monkey -p ${q(a.package)} -c android.intent.category.LAUNCHER 1`);
+      const serial = await target();
+      const out = await sh(serial, `monkey -p ${q(a.package)} -c android.intent.category.LAUNCHER 1`);
       if (/No activities found|monkey aborted/i.test(out)) return fail(`${a.package} is not installed, or has nothing to open.`);
+      show(serial, `Open ${a.package}`);
       return text(`Opened ${a.package}. Take a screenshot to see it.`);
     }),
   );
@@ -475,6 +498,7 @@ function defineTools(tid: string, register: Reg): void {
       const said = `${r.out.toString('utf8')} ${r.err}`.trim();
       if (!r.ok || !/Success/.test(said)) return fail(`The device refused the install: ${clean(said, 300) || 'no reason given'}`);
       if (a.launch) await sh(serial, `monkey -p ${q(a.launch)} -c android.intent.category.LAUNCHER 1`);
+      show(serial, `Install ${path.basename(real)}`);
       return text(`Installed ${path.basename(real)}${a.launch ? ` and opened ${a.launch}` : ''}. Take a screenshot to see it.`);
     }),
   );
@@ -488,7 +512,9 @@ function defineTools(tid: string, register: Reg): void {
         return fail('That is not a web address.');
       }
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return fail('Only http and https addresses.');
-      await sh(await target(), `am start -a android.intent.action.VIEW -d ${q(u.toString())}`);
+      const serial = await target();
+      await sh(serial, `am start -a android.intent.action.VIEW -d ${q(u.toString())}`);
+      show(serial, `Open ${u.host}`);
       return text(`Opened ${u.host}. Take a screenshot to see it.`);
     }),
   );

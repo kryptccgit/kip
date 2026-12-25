@@ -1,7 +1,5 @@
-import * as applog from './applog';
-import { BrowserWindow, screen } from 'electron';
-import { openExternal } from './open';
-import { onEveryDesktop, overlaysWork } from './overlays';
+import { screen, type BrowserWindow } from 'electron';
+import { openOverlay, overlaysWork, watchCursor, type OverlayDeps } from './overlays';
 import type { DockState } from '../shared/types';
 
 // The thread dock: a third window, transparent and always on top, along the right (or left) edge of the screen.
@@ -13,19 +11,18 @@ import type { DockState } from '../shared/types';
 
 const SIZE = { w: 400, h: 760 };
 
-export interface DockDeps {
-  preload: string;
-  load(win: BrowserWindow, hash: string): void;
+export interface DockDeps extends OverlayDeps {
   state(): DockState;
   side(): 'right' | 'left';
 }
 
 let deps: DockDeps;
 let win: BrowserWindow | null = null;
+/** Turned on: its window is there, or on its way (openOverlay). */
+let on = false;
 let rect = { x: 0, y: 0, w: 0, h: 0 };
 let over = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
-let watcher: ReturnType<typeof setInterval> | null = null;
 
 export function init(d: DockDeps): void {
   deps = d;
@@ -50,58 +47,31 @@ export function show(): void {
     win.showInactive();
     return;
   }
-  lastSent = ''; // a new window has seen nothing yet
-  win = new BrowserWindow({
-    // Its own name: a recorder lists windows by title, and picked this see-through one for the app's.
-    title: 'Kip dock',
-    width: SIZE.w,
-    height: SIZE.h,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    alwaysOnTop: true,
-    focusable: false,
-    show: false,
-    backgroundColor: '#00000000',
-    webPreferences: { preload: deps.preload, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
-  });
-  win.on('page-title-updated', (e) => e.preventDefault());
-  // Never the main window's zoom (Settings, Appearance, Size): the hit test reads the box the page reports in its own pixels.
-  win.webContents.setZoomMode('isolated');
-  applog.watch(win.webContents, 'dock');
-  win.setAlwaysOnTop(true, 'screen-saver');
-  onEveryDesktop(win);
-  win.setIgnoreMouseEvents(true, { forward: true });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void openExternal(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.on('closed', () => {
-    win = null;
-    over = false;
-  });
-  deps.load(win, 'dock');
-  win.once('ready-to-show', () => {
+  on = true;
+  openOverlay(deps, 'dock', { title: 'Kip dock', width: SIZE.w, height: SIZE.h, focusable: false }, () => on && !win, made);
+  watchCursor('dock', watch);
+}
+
+function made(w: BrowserWindow): void {
+  win = w;
+  // A new window has seen nothing yet.
+  lastSent = '';
+  over = false;
+  w.setIgnoreMouseEvents(true, { forward: true });
+  w.on('closed', () => void (win === w && (win = null)));
+  w.once('ready-to-show', () => {
+    if (win !== w) return;
     place();
-    win?.showInactive();
+    w.showInactive();
     push();
   });
-  watcher ??= setInterval(watch, 40);
 }
 
 export function hide(): void {
-  if (watcher) clearInterval(watcher);
-  watcher = null;
+  on = false;
+  watchCursor('dock', null);
   win?.destroy();
   win = null;
-  over = false;
 }
 
 export const window = (): BrowserWindow | null => win;
@@ -124,9 +94,9 @@ function hit(c: { x: number; y: number }): boolean {
 /** Whether a press here would land on the dock (desktop tools ask: it has Allow buttons). */
 export const covers = (p: { x: number; y: number }): boolean => !!win && win.isVisible() && hit(p);
 
-function watch(): void {
+function watch(at: { x: number; y: number }): void {
   if (!win || !win.isVisible() || !rect.w) return;
-  const now = hit(screen.getCursorScreenPoint());
+  const now = hit(at);
   if (now === over) return;
   over = now;
   win.setIgnoreMouseEvents(!over, { forward: true });

@@ -12,7 +12,7 @@ const TINT: Record<GlassButtonVariant, string> = {
   // makes it glass. The text-shadow keeps white text legible on it.
   primary: 'linear-gradient(90deg, rgb(var(--k-a1) / 0.72), rgb(var(--k-a2) / 0.66) 50%, rgb(var(--k-a3) / 0.7))',
   danger: 'linear-gradient(180deg, rgba(244,63,94,0.3), rgba(244,63,94,0.1))',
-  active: 'linear-gradient(180deg, rgba(255,255,255,0.18), rgba(255,255,255,0.07))',
+  active: 'linear-gradient(180deg, rgb(var(--k-ink) / 0.18), rgb(var(--k-ink) / 0.07))',
 };
 
 const TEXT: Record<GlassButtonVariant, string> = {

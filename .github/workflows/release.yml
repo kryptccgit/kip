@@ -119,7 +119,7 @@ jobs:
           fi
           # The first-open steps go above the notes GitHub writes. Keep them the same as the README's Download section.
           cat > notes.md <<'NOTES'
-          This is a beta. The files are not signed with a paid certificate, so Windows and macOS warn the first time you open the app.
+          The files are not signed with a paid certificate, so Windows and macOS warn the first time you open the app.
 
           - **Windows 10 or 11:** run the `.exe`. If SmartScreen stops it, press **More info**, then **Run anyway**.
           - **Mac with Apple silicon (M1 or newer), macOS 13 or newer:** open the `.dmg` and drag Kip Agent onto Applications. Open it, and press **Done** when macOS blocks it. Then open System Settings, **Privacy & Security**, scroll down, press **Open Anyway** and confirm. There is no version for Intel Macs.

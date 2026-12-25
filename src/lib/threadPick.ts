@@ -11,7 +11,9 @@ import { modelNotes, simpleGroups, useSimple } from './simple';
 export function autoLabel(key: string, providers: ReturnType<typeof useApp.getState>['providers']): string {
   const { pid, model } = parsePick(key);
   const p = providers.find((x) => x.id === pid);
-  return !p || p.kind === 'claude' ? claudeLabel(model) : agentLabel(p.name, model, p.agentModels);
+  // The free router's own entry moves between services: its name says it all (as `runner.modelLabel` has it).
+  if (pid === 'free' && model === 'auto') return p?.name ?? 'Free models';
+  return !p || p.kind === 'claude' ? claudeLabel(model) || p?.name || pid : agentLabel(p.name, model, p.agentModels);
 }
 
 /**

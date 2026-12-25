@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Plus, RefreshCw, RotateCcw, Search, SquareTerminal, X } from 'lucide-react';
 import { droppedLine, FREE_AUTO, FREE_SOURCES, freeListed, type FreeRouteView, type FreeSource, type FreeSourceView, type FreeState } from '@shared/free';
+import { BAD_CALLS } from '@shared/freepick';
 import type { ProviderView } from '@shared/types';
+import { useAsked } from '../../lib/asked';
 import { useApp } from '../../state/store';
+import { FreeKeys } from '../FreeKeys';
 import { ConfirmDelete } from '../ui';
 import { BTN, BTN_DANGER, BTN_PRIMARY, Card, EnabledToggle, Pill } from './parts';
 
@@ -24,6 +27,7 @@ function RouteRow({ r, last, name }: { r: FreeRouteView; last: boolean; name: st
           <span className="font-mono text-white/85">{r.model}</span>
         </div>
         {r.note && <div className="truncate text-[11px] text-white/40" title={r.note}>{r.note}</div>}
+        {!!r.badCalls && <div className="truncate text-[11px] text-white/40">{r.badCalls} broken tool call{r.badCalls === 1 ? '' : 's'} in the last half hour{r.badCalls >= BAD_CALLS ? '. Tried after the others for now.' : '.'}</div>}
       </div>
       <div className="flex-none text-right text-[11px] text-white/50">
         {what}
@@ -158,7 +162,16 @@ function SourceCard({ src, view, first, lastOne, onState, onMove }: { src: FreeS
       )}
       {usable && (!src.noKey || listed) && (
         <div>
-          <div className="mb-1 text-xs font-semibold text-white/80">Models, in the order to try them</div>
+          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-white/80">
+            Models, in the order to try them
+            {view.auto ? (
+              <span className="text-[11px] font-normal text-white/40">Kip keeps this list: every free one likely to manage code. Change it and it is yours.</span>
+            ) : freeListed(src) && !!view.available?.length ? (
+              <button onClick={() => void window.krypt.free.save(src.id, { enabled: true, models, auto: true }).then(onState)} className="text-[11px] font-normal text-krypt-purple hover:underline" title="Puts every free model likely to manage code in the rotation, and keeps the list up to date">
+                Use every good free one
+              </button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {models.length === 0 && <span className="text-xs text-white/35">None yet.</span>}
             {models.map((m) => (
@@ -320,15 +333,95 @@ function MoreGateways({ st, onState }: { st: FreeState; onState: (s: FreeState) 
   );
 }
 
+/** What a thread on free models moves through when one runs out (electron/freerotate.ts), and a press for each part that is off. */
+function LineUp({ st, onState }: { st: FreeState; onState: (s: FreeState) => void }) {
+  const providers = useApp((s) => s.providers);
+  const setProviders = useApp((s) => s.setProviders);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const run = (id: string, fn: () => Promise<void>) => (): void => {
+    setBusy(id);
+    setMsg(null);
+    void fn()
+      .catch((e) => setMsg((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+      .finally(() => setBusy(null));
+  };
+  const kilo = !!st.sources.find((v) => v.id === 'kilo')?.enabled;
+  // Kilo's agent draws on Kilo Gateway's allowance: it adds nothing here.
+  const others = providers.filter((q) => q.kind === 'acp' && q.enabled && q.id !== 'opencode' && q.id !== 'kilo' && q.agentModels?.some((m) => m.free));
+  const oc = !!providers.find((q) => q.id === 'opencode')?.enabled;
+  const here = providers.filter((q) => q.kind === 'endpoint' && q.local && q.enabled && q.models?.length);
+  const keyed = FREE_SOURCES.filter((s) => !s.noKey).length;
+  const keys = st.sources.filter((v) => v.enabled && v.hasKey).length;
+  const rows: Array<{ id: string; on: boolean; name: string; note: string; act?: { label: string; go: () => void }; more?: boolean }> = [
+    {
+      id: 'kilo',
+      on: kilo,
+      name: 'Kilo Gateway',
+      note: 'No key, no account. 200 requests an hour.',
+      act: {
+        label: 'Turn on',
+        go: run('kilo', async () => {
+          const r = await window.krypt.free.check('kilo');
+          if (!r.ok) throw new Error(r.message);
+          onState(await window.krypt.free.state());
+          setProviders((await window.krypt.boot()).providers);
+        }),
+      },
+    },
+    {
+      id: 'opencode',
+      on: oc,
+      name: "OpenCode's free models",
+      note: 'No key, no account, and an allowance of their own. Runs OpenCode, about 130 MB.',
+      act: { label: 'Get and turn on', go: run('opencode', async () => setProviders(await window.krypt.aiAdd(['opencode']))) },
+    },
+    ...others.map((a) => ({ id: a.id, on: true, name: `${a.name}'s free models`, note: 'Whichever it marks free.' })),
+    { id: 'keys', on: keys > 0, name: `Free keys: ${keys} of ${keyed}`, note: 'One account and one key per service. Each adds its own allowance.', act: { label: 'Add keys, one at a time', go: () => setKeysOpen(true) }, more: keys < keyed },
+    {
+      id: 'local',
+      on: here.length > 0,
+      name: here.length ? `On this computer: ${here.map((h) => h.name).join(', ')}` : 'A model on this computer',
+      note: here.length ? 'No limit at all: the last stop when everything above is resting.' : 'No limit at all: the last stop when everything above is resting. Set up Ollama or LM Studio further down this page.',
+    },
+  ];
+  return (
+    <div className="space-y-1.5">
+      <div className="text-xs font-semibold text-white/80">What keeps you going for free</div>
+      <div className="divide-y divide-white/5">
+        {rows.map((r) => (
+          <div key={r.id} className="flex items-center gap-2 py-1.5 text-xs">
+            <span className={`h-2 w-2 flex-none rounded-full ${r.on ? 'bg-emerald-400' : 'bg-white/20'}`} />
+            <div className="min-w-0 flex-1">
+              <div className="text-white/85">{r.name}</div>
+              <div className="text-[11px] text-white/45">{r.note}</div>
+            </div>
+            {r.on && !(r.more && !keysOpen) ? (
+              <span className="flex-none text-[11px] text-white/50">On</span>
+            ) : r.act && !(r.id === 'keys' && keysOpen) ? (
+              <button disabled={!!busy} onClick={r.act.go} className={BTN}>
+                {busy === r.id ? 'Working…' : r.act.label}
+              </button>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {keysOpen && <FreeKeys st={st} onState={onState} onDone={() => setKeysOpen(false)} />}
+      <div className="text-[11px] leading-relaxed text-white/45">
+        When one runs out, the thread moves down this list by itself, never to a paid model unless you listed one as a backup. With everything resting it waits, then carries on by itself.
+      </div>
+      {msg && <div className="text-[11px] text-amber-200/90">{msg}</div>}
+    </div>
+  );
+}
+
 export function FreeModels({ p }: { p: ProviderView }) {
-  const [st, setSt] = useState<FreeState | null>(null);
+  const [st, setSt] = useAsked('free');
   const [checking, setChecking] = useState(false);
   const openSettings = useApp((s) => s.openSettings);
   const activeThreadId = useApp((s) => s.activeThreadId);
-  useEffect(() => {
-    void window.krypt.free.state().then(setSt);
-    return window.krypt.free.onChange(setSt);
-  }, []);
+  useEffect(() => window.krypt.free.onChange(setSt), [setSt]);
   if (!st) return null;
   // The order the router tries them in.
   const all = [...FREE_SOURCES, ...st.custom];
@@ -366,6 +459,7 @@ export function FreeModels({ p }: { p: ProviderView }) {
         <div className="text-xs leading-relaxed text-white/60">
           Every model gets the same tools and approvals as any other here. The app rotates between services and models on your one key for each (or none, where a service asks for none); it never juggles accounts. Free models are smaller than the big paid ones: fine for everyday changes, weaker on long jobs. A model you pick in the menu is tried first, then the rest.
         </div>
+        <LineUp st={st} onState={setSt} />
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/50">
           <span>
             {inUse} of {sorted.length} services in use. Where a service says which models are free, the app reads its list again every 6 hours and drops any that stopped being free.
@@ -422,7 +516,7 @@ export function FreeModels({ p }: { p: ProviderView }) {
             <b className="text-white/85">Codex</b>: sign in with a free ChatGPT account. OpenAI sets how much Codex a free account gets.
           </div>
           <div>
-            <b className="text-white/85">Kilo and Cline</b>: both have free models of their own. Add them from the registry in Settings, Agent programs.
+            <b className="text-white/85">Kilo</b>: the agent behind Kilo Gateway, with the same free models and the same hourly limit. Turn it on for the agent itself, not for more free use.
           </div>
         </div>
         <button onClick={() => openSettings('agents')} className={BTN}>

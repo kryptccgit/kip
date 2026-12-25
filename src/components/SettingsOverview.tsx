@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { THEMES, cleanLook, type Look } from '@shared/look';
+import { THEMES, cleanLook } from '@shared/look';
+import { profilesOf, type ProfileState } from '@shared/profile';
 import { ChevronRight, Search } from 'lucide-react';
 import { MODES } from '@shared/types';
 import { PLUGINS } from '@shared/plugins';
@@ -8,7 +9,8 @@ import { useApp } from '../state/store';
 import { startsOnAuto } from '@shared/agentTiers';
 import { autoRunsOn } from '@shared/tune';
 import { agentModel } from '../lib/models';
-import { searchSettings } from '../lib/settingsIndex';
+import { searchSettings, type SettingHit } from '../lib/settingsIndex';
+import { searchCustomize } from './settings/customize/find';
 import { usePlates } from '../lib/plates';
 import { cash } from '../lib/screen';
 import { useRepings } from '../lib/repings';
@@ -87,7 +89,7 @@ function useLines(): Record<string, Line[]> {
       ],
       App: [
         { to: 'general', label: 'General', state: `effort ${s.defaultEffort}`, lit: true },
-        { to: 'appearance', label: 'Appearance', state: lookLine(s.look), lit: true },
+        { to: 'appearance', label: 'Customize', state: lookLine(s), lit: true },
         { to: 'overlays', label: 'Overlays', state: some([s.island && 'island', s.float && 'floating Kip', s.dock && 'dock', s.center !== false && 'command center'].filter((x): x is string => !!x), 'none on'), lit: s.island || !!s.float || !!s.dock || s.center !== false },
         { to: 'kip', label: 'Kip remembers', state: kept ? `${kept} ${kept === 1 ? 'fact' : 'facts'}` : 'nothing yet', lit: kept > 0 },
         { to: 'keys', label: 'Keyboard', state: keys ? `${keys} changed` : 'the usual keys', lit: keys > 0 },
@@ -99,7 +101,7 @@ function useLines(): Record<string, Line[]> {
 export function SettingsOverview({ go }: { go: (id: HubId, find?: string) => void }) {
   const lines = useLines();
   const [query, setQuery] = useState('');
-  const hits = useMemo(() => searchSettings(query), [query]);
+  const hits = useMemo(() => searchAll(query), [query]);
   const q = query.trim();
   return (
     <>
@@ -165,9 +167,18 @@ export function SettingsOverview({ go }: { go: (id: HubId, find?: string) => voi
   );
 }
 
-/** The Overview's line for Appearance: the theme, and the size when it is not the usual. */
-function lookLine(raw: Look | undefined): string {
-  const l = cleanLook(raw);
-  const name = l.theme === 'custom' ? 'your own colours' : (THEMES.find((t) => t.id === l.theme)?.name ?? 'Krypt');
+/** Customize is a file per tab, with an index of its own (customize/find.ts). Labels before hints, across both. */
+function searchAll(query: string): SettingHit[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const inLabel = (h: SettingHit): number => (words.every((w) => h.label.toLowerCase().includes(w)) ? 0 : 1);
+  return [...searchSettings(query), ...searchCustomize(query)].sort((a, b) => inLabel(a) - inLabel(b)).slice(0, 30);
+}
+
+/** The Overview's line for Customize: the profile once there are some, else the theme; and the size when it is not the usual. */
+function lookLine(s: ProfileState): string {
+  const l = cleanLook(s.look);
+  const { list, at } = profilesOf(s);
+  const theme = l.theme === 'custom' ? 'your own colours' : (THEMES.find((t) => t.id === l.theme)?.name ?? 'Krypt');
+  const name = list.length > 1 ? list.find((p) => p.id === at)!.name : theme;
   return l.scale !== 1 ? `${name}, ${Math.round(l.scale * 100)}%` : name;
 }

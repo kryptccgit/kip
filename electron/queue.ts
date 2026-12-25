@@ -1,4 +1,4 @@
-import type { OutgoingAttachment, QueuedMessage } from '../shared/types';
+import type { OutgoingAttachment, QueuedMessage, ThreadMeta } from '../shared/types';
 import * as attachments from './attachments';
 import * as bus from './bus';
 import * as store from './store';
@@ -21,8 +21,13 @@ export interface Deps {
   paused?(tid: string): void;
 }
 
-/** `held`: work that started by itself (PR Watch, Kip, the kip command, a goal, a hook): the ceiling is checked again when it goes. */
-type Queued = QueuedMessage & { held?: boolean };
+/**
+ * `app`: what the app passes on between threads (a teammate's answer, a job's, Kip's word kept during a wait): the person's
+ * next message lets it in (release).
+ * `held`: work that started by itself (PR Watch, Kip, the kip command, a goal, a hook): the ceiling is checked again when it goes.
+ * `hold`: the queue stops at this one until the person writes or presses Send next.
+ */
+type Queued = QueuedMessage & { held?: boolean; hold?: boolean };
 
 let deps: Deps;
 export function init(d: Deps): void {
@@ -51,8 +56,11 @@ function keep(tid: string, atts: OutgoingAttachment[]): { kept: OutgoingAttachme
   return { kept, lost };
 }
 
-/** What the composer sends: now if the agent is idle; else queued, or steered in. */
-export async function submit(tid: string, text: string, atts: OutgoingAttachment[], how: 'queue' | 'steer', machine?: boolean, held?: boolean): Promise<void> {
+/**
+ * What the composer sends: now if the agent is idle; else queued, or steered in. `app` (see Queued): a teammate's answer is
+ * the only machine message the ceiling does not hold.
+ */
+export async function submit(tid: string, text: string, atts: OutgoingAttachment[], how: 'queue' | 'steer', machine?: boolean, held?: boolean, app = !!machine && !held): Promise<void> {
   const meta = store.thread(tid);
   if (!meta) return;
   if (meta.settledAt) await deps.unsettle(tid);
@@ -68,11 +76,46 @@ export async function submit(tid: string, text: string, atts: OutgoingAttachment
   // The words still go. A warning, not an error: endedWell would read an error as a failed turn.
   if (lost.length) bus.notice(tid, 'warn', `Not attached: ${lost.join(', ')}. It may have been moved or deleted, or the disk is full. ${rest ? 'The rest of your message is queued.' : 'Nothing was queued.'}`);
   if (!rest) return;
-  const item: Queued = { id: store.id(), text: body, attachments: kept, at: Date.now(), ...(machine ? { machine: true } : {}), ...(held ? { held: true } : {}) };
+  const item: Queued = { id: store.id(), text: body, attachments: kept, at: Date.now(), ...(machine ? { machine: true } : {}), ...(app ? { app: true } : {}), ...(held ? { held: true } : {}) };
   const was = store.thread(tid)?.queue ?? [];
   save(tid, [...was, item], store.thread(tid)?.queuePaused);
   // Nothing ahead of it: next() finds it held, pauses the queue and says why.
   if (idle && !was.length) await next(tid);
+}
+
+/**
+ * A message the app wrote that must not start a turn by itself: it waits in the queue, paused. `stop`: what is ahead of
+ * it still goes, and the queue stops at this one. `held`: the spending ceiling is checked when it goes in.
+ */
+export function hold(tid: string, text: string, { stop, held }: { stop?: boolean; held?: boolean } = {}): void {
+  const meta = store.thread(tid);
+  if (!meta) return;
+  const item: Queued = { id: store.id(), text, attachments: [], at: Date.now(), machine: true, app: true, ...(held ? { held: true } : {}), ...(stop ? { hold: true } : {}) };
+  const ahead = stop && !meta.queuePaused && (deps.isRunning(tid) || !!meta.queue?.length);
+  save(tid, [...(meta.queue ?? []), item], ahead ? meta.queuePaused : true);
+}
+
+/** What still goes by itself once the turn ends well: everything ahead of a message that is held. */
+export function going(meta: ThreadMeta): QueuedMessage[] {
+  const q: Queued[] = meta.queue ?? [];
+  const at = q.findIndex((x) => x.hold);
+  return at < 0 ? q : q.slice(0, at);
+}
+
+const letGo = (q: Queued[]): Queued[] => q.map((x) => (x.hold ? { ...x, hold: undefined } : x));
+
+/**
+ * The person wrote here: held messages go after that turn. A paused queue goes on only when all in it is the app's own
+ * (`app`): the person's words in it, and what the spending ceiling keeps back, wait for Send next as before.
+ */
+export function release(tid: string): void {
+  const meta = store.thread(tid);
+  const q: Queued[] = meta?.queue ?? [];
+  if (!meta || !q.length || !(meta.queuePaused || q.some((x) => x.hold))) return;
+  const free = !q.some((x) => !x.app || (x.held && deps.capped?.()));
+  save(tid, letGo(q), free ? false : meta.queuePaused);
+  // The person's turn can be over by now. One that still runs sends them at its end.
+  onIdle(tid);
 }
 
 /** False: the message is no longer waiting (it was sent while the person rewrote it). */
@@ -121,13 +164,13 @@ export async function steerNow(tid: string, id: string): Promise<void> {
 export function resume(tid: string): void {
   const meta = store.thread(tid);
   if (!meta?.queue?.length) return;
-  save(tid, meta.queue, false);
+  save(tid, letGo(meta.queue), false);
   // The person's press: it goes even past the spending ceiling. A settled thread comes back first.
   if (!deps.isRunning(tid)) void (meta.settledAt ? deps.unsettle(tid) : Promise.resolve()).then(() => next(tid, true));
 }
 
 /** Did the turn that just ended finish well? A stop, a failure or a crash pauses the queue. */
-function endedWell(tid: string): boolean {
+export function endedWell(tid: string): boolean {
   const items = store.items(tid);
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
@@ -147,6 +190,7 @@ async function next(tid: string, pressed?: boolean): Promise<void> {
     open.due = true;
     return;
   }
+  if (q.hold && !pressed) return save(tid, meta.queue!, true);
   // Past the spending ceiling nothing starts by itself: the queue pauses, and Resume sends it.
   const cap = q.held && !pressed ? deps.capped?.() : null;
   if (cap) {

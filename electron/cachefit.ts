@@ -16,7 +16,7 @@ const BAND = { from: 5 * 60_000, to: 60 * 60_000 };
 const BREAK_EVEN = 0.03;
 
 /** How long the person waited before each of their messages: from the end of the turn before it. */
-export function pauses(items: Item[]): number[] {
+export function pauses(items: readonly Item[]): number[] {
   const out: number[] = [];
   let start = 0;
   let worked = 0;
@@ -31,7 +31,7 @@ export function pauses(items: Item[]): number[] {
   return out.slice(-LAST);
 }
 
-export function pick(items: Item[]): { ttl: '5m' | '1h'; pauses: number; inBand: number } | null {
+export function pick(items: readonly Item[]): { ttl: '5m' | '1h'; pauses: number; inBand: number } | null {
   const p = pauses(items);
   if (p.length < MIN_PAUSES) return null;
   const inBand = p.filter((ms) => ms > BAND.from && ms < BAND.to).length;

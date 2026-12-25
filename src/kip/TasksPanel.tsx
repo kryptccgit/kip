@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Check, Plus, Trash2, X } from 'lucide-react';
 import type { Task } from '@shared/types';
 import { useApp } from '../state/store';
-import { ResizeHandle, roomRight, usePanelSize } from '../components/Resize';
+import { ResizeHandle, usePanelSize } from '../components/Resize';
+import { usePanel } from '../lib/shell';
 import { cls, timeAgo } from '../lib/format';
 import { KipDesk } from './KipDesk';
 
@@ -16,6 +17,7 @@ const GROUPS: Array<{ status: Task['status']; label: string; dot: string }> = [
 
 export function TasksPanel({ onClose }: { onClose: () => void }) {
   const [width, setWidth, resetWidth] = usePanelSize('kiplist', 300);
+  const panel = usePanel();
   const tasks = useApp((s) => s.tasks);
   const select = useApp((s) => s.selectThread);
   const threads = useApp((s) => s.threads);
@@ -53,9 +55,9 @@ export function TasksPanel({ onClose }: { onClose: () => void }) {
   };
   const needs = tasks.filter((t) => t.status === 'needs').slice(0, 50);
   return (
-    <div style={{ width }} className="glass-card relative z-10 flex h-full min-w-[240px] shrink flex-col overflow-hidden rounded-none border-y-0 border-r-0">
-      <ResizeHandle side="left" size={width} set={setWidth} reset={resetWidth} min={240} max={roomRight} label="Kip's list" />
-      <div className={cls('flex h-[52px] shrink-0 items-center gap-2 border-b border-white/[0.06] pl-4', window.krypt.platform === 'darwin' ? 'pr-4' : 'pr-[150px]')}>
+    <div style={{ width, ...panel.style }} className={cls('glass-card relative z-10 flex h-full min-w-[240px] shrink flex-col overflow-hidden rounded-none', panel.border)}>
+      <ResizeHandle side={panel.handle} size={width} set={setWidth} reset={resetWidth} min={240} max={panel.room} label="Kip's list" />
+      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-white/[0.06] pl-[max(1rem,var(--win-l,0px))] pr-[max(1rem,var(--win-r,150px))]">
         <span className="text-sm font-semibold text-white">Kip&apos;s list</span>
         <button title="Close" onClick={onClose} className="ml-auto rounded-md p-1 text-white/45 hover:bg-white/10 hover:text-white">
           <X className="h-3.5 w-3.5" />

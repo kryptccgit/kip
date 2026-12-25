@@ -2,8 +2,10 @@ import { useCallback, useMemo } from 'react';
 import { CornerUpLeft, Loader2, MessagesSquare, RefreshCw, Trash2, X } from 'lucide-react';
 import type { Decision, Item, ThreadMeta } from '@shared/types';
 import { useApp } from '../state/store';
+import { cls } from '../lib/format';
 import { Transcript } from './Transcript';
-import { ResizeHandle, roomRight, usePanelSize } from './Resize';
+import { ResizeHandle, usePanelSize } from './Resize';
+import { usePanel } from '../lib/shell';
 import { PanelHead } from './PanelHead';
 import { Composer } from './Composer';
 
@@ -24,6 +26,7 @@ function lastAnswer(items: Item[]): string {
 
 export function SidePanel({ parent, onClose }: { parent: ThreadMeta; onClose: () => void }) {
   const [width, setWidth, resetWidth] = usePanelSize('side', Math.min(window.innerWidth * 0.44, 580));
+  const panel = usePanel();
   const sid = parent.sideId;
   const view = useApp((s) => (sid ? s.views[sid] : undefined));
   const running = useApp((s) => (sid ? !!s.running[sid] : false));
@@ -43,8 +46,8 @@ export function SidePanel({ parent, onClose }: { parent: ThreadMeta; onClose: ()
 
   const btn = 'flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-35';
   return (
-    <div data-side-panel style={{ width }} className="glass-card relative z-10 flex h-full min-w-[min(300px,calc(100%-340px))] shrink flex-col overflow-hidden rounded-none border-y-0 border-r-0">
-      <ResizeHandle side="left" size={width} set={setWidth} reset={resetWidth} min={300} max={roomRight} label="Side chat" />
+    <div data-side-panel style={{ width, ...panel.style }} className={cls('glass-card relative z-10 flex h-full min-w-[min(300px,calc(100%-340px))] shrink flex-col overflow-hidden rounded-none', panel.border)}>
+      <ResizeHandle side={panel.handle} size={width} set={setWidth} reset={resetWidth} min={300} max={panel.room} label="Side chat" />
       <PanelHead
         lead={
           <>

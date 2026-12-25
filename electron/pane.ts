@@ -17,6 +17,7 @@ import { BrowserWindow, session } from 'electron';
 import { z } from 'zod';
 import { KIP } from '../shared/types';
 import { fence } from './automations';
+import * as live from './live';
 import * as mcphost from './mcphost';
 import * as profiles from './profiles';
 import * as recording from './recording';
@@ -360,6 +361,14 @@ function defineTools(tid: string, register: Reg): void {
     return n ? ` The console has ${n} ${n === 1 ? 'error' : 'errors'}: call console.` : '';
   };
 
+  /** For a person who watches Live: the page after a step, with the part it used. */
+  const show = (p: Pane, label: string, ref?: number): void =>
+    live.picture(tid, [label, p.win.webContents.getTitle()].filter(Boolean).join(' · '), async () => {
+      const at = ref === undefined ? null : ((await p.win.webContents.executeJavaScript(`(() => { const r = document.querySelector('[data-krypt-ref="${ref}"]')?.getBoundingClientRect(); return r && r.width ? { x: r.x / innerWidth, y: r.y / innerHeight, w: r.width / innerWidth, h: r.height / innerHeight } : null; })()`, false)) as live.Mark | null);
+      const img = await p.win.webContents.capturePage();
+      return img.isEmpty() ? null : { jpeg: img.resize({ width: Math.min(1280, img.getSize().width) }).toJPEG(75), ...(at ? { mark: at } : {}) };
+    });
+
   register('open', { description: 'Open an address in your preview page: the dev server you started (http://localhost:3000) or a file in the project. Waits for the page to load.', inputSchema: { url: z.string().describe('http://localhost:<port>/…, or a file:// address inside the project') } }, async (a) => {
     if (!mounted()) return fail('The preview tools are turned off (the switch at the top of the Preview panel).');
     const url = String(a.url ?? '').trim();
@@ -383,6 +392,7 @@ function defineTools(tid: string, register: Reg): void {
         return fail(`Could not open it (${code}).${code === 'ERR_CONNECTION_REFUSED' ? ' Nothing is listening there: is the dev server running?' : code === 'ERR_BLOCKED_BY_CLIENT' || code === 'ERR_ABORTED' ? ' The page sent it somewhere these tools may not go: call console.' : ''}`);
       }
       onOpen(tid, p.win.webContents.getURL());
+      show(p, 'Open');
       return text(`Opened.\n${page(`Title: ${p.win.webContents.getTitle()}\nAddress: ${p.win.webContents.getURL()}`)}\nread it to see what is on it.${errors(p)}`);
     });
   });
@@ -442,6 +452,7 @@ function defineTools(tid: string, register: Reg): void {
       if (r === 'file') return fail('That opens a file picker, which nobody could see or answer here. The person picks the file themselves, in the Preview panel.');
       if (r !== 'ok') return fail(r === 'gone' ? 'No such number any more: read the page again.' : 'That control is disabled.');
       await new Promise((ok) => setTimeout(ok, 600));
+      show(p, 'Click', Number(a.ref));
       return text(`Clicked.${errors(p)} Read the page again to see what changed.`);
     });
   });
@@ -455,6 +466,7 @@ function defineTools(tid: string, register: Reg): void {
       if (r === 'moved') return fail('The page moved the focus somewhere else when the field was clicked. Read the page again.');
       if (r !== 'ok') return fail(r === 'gone' ? 'No such number any more: read the page again.' : r === 'notfield' ? 'That is not something to type into.' : 'That field is disabled.');
       if (a.submit) await new Promise((ok) => setTimeout(ok, 600));
+      show(p, 'Type', Number(a.ref));
       return text(`Typed.${a.submit ? ' Pressed Enter.' : ''}${errors(p)}`);
     });
   });

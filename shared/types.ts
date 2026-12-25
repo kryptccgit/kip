@@ -1,4 +1,5 @@
 import type { Look } from './look';
+import type { Homes, OwnCss, Profile, Shell } from './profile';
 import type { FloatSize } from './float';
 // Types shared by the Electron main process and the renderer.
 
@@ -167,7 +168,7 @@ export interface RoutingSettings {
   subagentTier: 'same' | Tier;
   /** Kip, his check-ins, teammates and side chats route too, never above this tier, unless someone picked their model. */
   background: { on: boolean; maxTier: Tier };
-  /** Past this share of a Claude plan limit, background work and Quick and Everyday messages go to your other models first. */
+  /** Past this share of the first service's limit (a warm conversation: 95%), background work and Quick and Everyday messages go to another service in the tiers first. */
   limitGuard: { on: boolean; at: number };
   /** Words that always mean Hard (or Quick), on top of the built-in rules. One per line. */
   hardWords: string;
@@ -304,13 +305,36 @@ export interface KipReport {
   read?: boolean;
 }
 
+/** How a turn ended. 'waiting': it hit a limit, and the thread carries on by itself later (ThreadMeta.wait). */
+export type TurnEnd = 'done' | 'failed' | 'waiting';
+/** An AI a waiting thread could carry on with instead. `key` is provider::model. */
+export interface MoveChoice {
+  key: string;
+  name: string;
+  kind: 'plan' | 'paid' | 'free' | 'local';
+}
+
 /** Work Kip split into tasks, each a thread; he hears once, when the last one is in (electron/kipwork.ts). */
 export interface KipJob {
   id: string;
   title: string;
   at: number;
   status: 'working' | 'done' | 'stopped';
-  tasks: Array<{ tid: string; title: string; agent: string; status: 'working' | 'done' | 'failed'; answer?: string; at?: number }>;
+  tasks: Array<{
+    tid: string;
+    title: string;
+    agent: string;
+    status: 'working' | 'done' | 'failed';
+    answer?: string;
+    at?: number;
+    /** Still working, but it hit a limit and carries on by itself then. */
+    waitsUntil?: number;
+    /** Why it failed or waits. */
+    why?: string;
+    branch?: string;
+    /** Times Kip reopened it without a word from the person. */
+    asks?: number;
+  }>;
   /** The chat that asked for it: what came of it goes back there. Unset: asked in the app. */
   from?: JobFrom;
 }
@@ -466,7 +490,7 @@ export interface CommandInfo {
 /** Plan usage windows, from Claude's rate limit events. */
 export interface LimitInfo {
   status: 'allowed' | 'allowed_warning' | 'rejected';
-  /** A Claude plan window (five_hour, seven_day…), out:<provider>[::<model>] for a service that answered "out of credit" or "limit reached", free:<source> for a free service whose models are resting, agent:<id>:<window> for an agent's or service's own reading (electron/agentlimits.ts), or cap:<day|month> for the spending ceiling. */
+  /** A Claude plan window (five_hour, seven_day…), out:<provider>[::<model>] for a service that answered "out of credit" or "limit reached", free:<source> for a free service whose models are resting, agent:<id>:<window> for an agent's or service's own reading (electron/agentlimits.ts; <window> `refused`: its service would not say, `own`: its own token count; agent:free:<source>: how a free service stands), or cap:<day|month> for the spending ceiling. */
   type?: string;
   /** For an out: row, the service or model as people know it, and what it said. */
   name?: string;
@@ -475,8 +499,14 @@ export interface LimitInfo {
   /** For a reading that is not a share of anything (a balance): what to show in place of a percentage, "$4.12 left". */
   value?: string;
   /** For a used:<provider> row: tokens that went through Kip in the last 30 days, 7 days and 5 hours, and no limit of anybody's. */
-  used?: { month: number; week: number; hours: number };
+  used?: { month: number; week: number; hours: number; /** Set in a program's own count (agent:<id>:own): since midnight, in place of the 5 hours. */ today?: number };
   resetsAt?: number;
+  /** `resetsAt` is this app's guess: the service did not say. */
+  guess?: true;
+  /** An out:<key> row that work nobody watches really waits for: no backup works and the setting is on. */
+  held?: true;
+  /** An out:<key> row that is only a short rest (too many requests, overloaded). The model menu says it, the sidebar does not. */
+  brief?: true;
   at: number;
 }
 
@@ -496,7 +526,7 @@ export interface Project {
   name: string;
   path: string;
   createdAt: number;
-  /** A scratch chat's home: an empty folder of its own in the Kip Agent folder (`store.homeDir`), listed under Scratch, not with the projects, until the person keeps it. */
+  /** A scratch chat's home: an empty folder of its own in the Kip Agent folder (`store.homeDir`), listed under Scratch, not with the projects, until the person keeps it. Or a folder of theirs the kip command was used in without making it a project. */
   scratch?: boolean;
   /** The usage scan's own folder (`electron/scan.ts`): never listed, gone when the scan ends. */
   scan?: boolean;
@@ -640,7 +670,9 @@ export interface ThreadMeta {
   /** How long the service keeps this conversation in its prompt cache, as the last turn reported it. */
   cacheMs?: number;
   /** Out of quota with a reset time: the thread carries on by itself then. n: how many times in a row it has. */
-  wait?: { until: number; why: string; n: number };
+  /** `free`: a thread on free models, all of them resting; `until` is when the first may be tried again. */
+  /** `key`: the provider::model that is waited for. `moved`: the person picked another model meanwhile, so no timer runs. */
+  wait?: { until: number; why: string; n: number; free?: true; key?: string; moved?: true };
   /** Pinned to the top of its project. */
   pinned?: boolean;
   /** Its own git worktree: the agent works here instead of the project folder. */
@@ -678,8 +710,10 @@ export interface ThreadMeta {
   smallCode?: boolean;
   /** When Claude Code last compacted this conversation: the next message may move to a smaller model (route.choose). */
   compactedAt?: number;
-  /** A check failed for the second time in a row on this thread's model: Auto sends the next message one tier up (route.failed). */
+  /** A check failed for the second time in a row on this thread's model: Auto sends the next message one tier up (route.failed). Set too when the person asks for a bigger model (route.bigger). */
   stepUp?: number;
+  /** Why it goes up, when it was not a failed check. */
+  stepUpWhy?: string;
   /** Done with: out of the way in the sidebar, its worktree cleaned up. A new message brings it back. */
   settledAt?: number;
   /** The project's checks on the newest turn (electron/verify.ts): found and offered, or running now. The verdict goes on the turn's result line. */
@@ -870,6 +904,8 @@ export interface QueuedMessage {
   at: number;
   /** Written by the app, not typed (a teammate's answer, PR Watch): Auto model doesn't re-sort the thread on it. */
   machine?: boolean;
+  /** What the app passes on from another thread, or keeps during a wait (electron/queue.ts): the person's next message lets it go, with no press of Send next. */
+  app?: true;
 }
 
 /** The issue a thread was started from. Its text is not kept here: it goes to the agent once, with the first message. */
@@ -1123,7 +1159,7 @@ export type Item =
       /** What the app itself saved on this turn (Auto, a cheaper service, Trim), not what the prompt cache does anyway. Estimates, as the receipt has them. */
       saved?: { usd: number; pct: number; by: string[] };
     }
-  | { kind: 'notice'; id: string; level: 'info' | 'warn' | 'error'; text: string; /** Set when the notice is a model declining on its provider's safety check: the thread shows it as its own card. */ refusal?: Refusal; /** Something the app did for the person just now (bus.did): one quiet line with this icon. */ did?: Did; /** The project's own settings were left out, or kept its agent from starting: a button shows what they would run and asks. */ projectRuns?: true }
+  | { kind: 'notice'; id: string; level: 'info' | 'warn' | 'error'; text: string; /** Set when the notice is a model declining on its provider's safety check: the thread shows it as its own card. */ refusal?: Refusal; /** Something the app did for the person just now (bus.did): one quiet line with this icon. */ did?: Did; /** The project's own settings were left out, or kept its agent from starting: a button shows what they would run and asks. */ projectRuns?: true; /** Asked for something in the person's apps with Desktop control off: a button turns it on. */ desktopOff?: true }
   /** An unattended run reached one of its limits and stopped: carry on, or leave it there. */
   | { kind: 'checkpoint'; id: string; text: string; status: 'pending' | 'continued' | 'stopped' }
   /** The person has the browser: the agent asked for them (a login, a code), or they took the wheel. */
@@ -1161,6 +1197,13 @@ export interface Settings {
   flatVisuals: boolean;
   /** How the app looks: accent, backdrop, glass, corners, size, fonts, code colours, width, motion (Settings, Appearance; `shared/look.ts`). Missing: Krypt's own. */
   look?: Look;
+  /** The home screens, the layout and the person's own CSS (`shared/profile.ts`). Missing: the app as it ships. Live values of the profile in use, as `look` and `railPins` are. */
+  homes?: Homes;
+  shell?: Shell;
+  css?: OwnCss;
+  /** Every profile and the one in use. Written by main alone (`myprofiles:do`): `settings:save` drops both. */
+  profiles?: Profile[];
+  profileId?: string;
   defaultProvider: string;
   /** Desktop notification when a thread finishes or needs you while the window is in the background. */
   notifications: boolean;
@@ -1189,6 +1232,10 @@ export interface Settings {
   keepInTray: boolean;
   /** Start with the computer (hidden, in the tray). */
   openAtLogin: boolean;
+  /** The start entry was written once: gone or switched off since, the person did that in their system's own settings. */
+  loginSet?: boolean;
+  /** Said once, at the first close: Kip is still in the tray. */
+  trayTold?: boolean;
   /** Port for automation URL triggers on 127.0.0.1. 0 turns them off. */
   hookPort: number;
   /** Kip's island along the top of the screen. */
@@ -1253,7 +1300,7 @@ export interface Settings {
   kipModel?: string;
   /** Kip asks the person before he starts, messages or stops a thread, runs an automation or starts a job. Off (unset): he acts and says so. */
   kipAsk?: boolean;
-  /** The most a thread Kip starts or messages may do without asking. Never past the person's default or auto. */
+  /** What threads Kip starts or messages may do without asking. bypassPermissions: they start in Full access, whatever the person's default. Any other: a limit below that default. Unset: the default. */
   kipMaxMode?: PermissionMode;
   /** Threads get tell_kip, to report done, stuck or needs you. Unset: on. */
   kipReports?: boolean;
@@ -1343,6 +1390,8 @@ export interface Settings {
   idleKeep?: number;
   /** An idle agent with a background command, subagent or monitor still alive stays open (four hours at most) instead of closing on the idle timer. */
   idleKeepBusy?: boolean;
+  /** Open a closed thread's agent when the person starts to type in it. Missing: no, it starts at Send. */
+  openAhead?: boolean;
   /** Close idle agents when the computer has less free memory than this many megabytes. 0: never. Missing: 1024. Windows and Linux. */
   idleLowMem?: number;
   /** A ceiling on what the app spends a day and a month (USD, 0: none). Past it nothing starts by itself; the person's own messages still go. */
@@ -1350,18 +1399,23 @@ export interface Settings {
   /** A page on this network where a phone can see threads and answer approvals. */
   phone: boolean;
   phonePort: number;
-  /** What the phone page may do with threads: nothing (a line each), read them, or read, message and stop them. Missing: read. */
+  /** What the phone page may do with threads: nothing (a line each), read them, or read, message and stop them. Missing: all of it. */
   phoneThreads?: 'off' | 'read' | 'full';
   /** Approvals and Kip through the user's own Telegram bot. */
   telegram: boolean;
   /** Also tell Telegram when a thread finishes. */
   telegramDone: boolean;
-  /** Desktop tools: off, pictures of the screen only, or the mouse and keyboard too. Missing: off. A thread uses them only after the person hands it the desktop. */
+  /** Desktop tools: off, pictures of the screen only, or the mouse and keyboard too. Missing: on (act) on Windows, off elsewhere (shared/desk.ts). A thread uses them only after the person hands it the desktop, or put it in Full access. */
   desktopTools?: 'off' | 'look' | 'act';
+  /** Turned on while on Saver, which leaves the desktop tools out to save tokens. Picking Saver again clears it. */
+  desktopSaver?: boolean;
   /** How long a handed-over desktop stays with a thread without a call, in minutes (1 to 60). Missing: 10. */
   desktopMinutes?: number;
   /** Handing over the desktop first asks which window: the agent then sees and uses only that one (a remote desktop window, say). Missing: the whole screen. */
   desktopOneWindow?: boolean;
+  /** The Live window (electron/live.ts): kept on top, and where it was. */
+  livePinned?: boolean;
+  liveBounds?: { x: number; y: number; width: number; height: number };
   /** A press that sends, deletes, pays or the like asks the person first, in any mode. Missing: on. */
   desktopAsk?: boolean;
   /** How many of the latest pictures from tool results (screenshots) go to free models and OpenAI-style servers, which take them only in a message of their own. Missing: 2. 0: none, the word "[image]" as before. */
@@ -1384,8 +1438,8 @@ export interface Settings {
   recordSeconds?: number;
   /** Krypt Pay: a thread's agent works with the person's own shop on krypt.cc through its API. Missing: off. */
   kryptPay?: boolean;
-  /** With a live key: none refuses every change, ask asks before each one whatever the thread's mode, mode asks only before what cannot be undone or reaches a buyer. Missing: ask. */
-  kryptPayChanges?: 'none' | 'ask' | 'mode';
+  /** With a live key: none refuses every change, ask asks before each one whatever the thread's mode, mode asks only before what cannot be undone or reaches a buyer, full adds no question of its own. Missing: ask. */
+  kryptPayChanges?: 'none' | 'ask' | 'mode' | 'full';
   /** The models each agent said it has, as last seen (agentmodels.ts): the model menu offers them before a thread starts. Written by main only. */
   agentModels?: Record<string, { /** The id of the agent's own model option. */ option: string; models: AgentModel[]; at: number }>;
   /** Agents that were asked for their models once by the app itself (main.ts): not asked again unless the person presses Test. */
@@ -1410,6 +1464,8 @@ export interface Settings {
   shareWords?: string;
   /** A recursive delete whose path is the root, home or everything here when a variable is empty is refused (wipeguard.ts). Missing: on. */
   wipeGuard?: boolean;
+  /** An edit of a file another AI is changing is held once, and the AI reads the file again (clash.ts). Missing: on. */
+  fileGuard?: boolean;
   /** Output longer than this many characters is shortened. Missing: 6000. */
   trimOver?: number;
   /** About how many characters of it stay. Missing: 2000. */
@@ -1582,6 +1638,8 @@ export interface Settings {
   trustedRuns?: Record<string, string[]>;
   /** Backups ("provider::model", in order) a Claude Code thread moves to when its model runs out of quota. */
   failover: string[];
+  /** Share new work (electron/spread.ts): a new thread starts on whichever of these AIs (provider ids) has room. Missing or off: on the default. */
+  share?: { on: boolean; ais: string[] };
   /** What an agent wants remembered waits for the person's yes. */
   confirmMemories: boolean;
   /** Agents' Brain notes wait for the person's yes. Missing: they go in at once, with a way to take each out. */
@@ -1592,6 +1650,8 @@ export interface Settings {
   routing: RoutingSettings;
   /** The kip command line tool may start and read threads. */
   cli: boolean;
+  /** It was put on the PATH once; taken off by hand since, it stays off. */
+  cliPathSet?: boolean;
   /** Keyboard shortcuts the person changed: action id -> combination ("Ctrl+Shift+K"). The rest are the defaults in src/lib/keys.ts. */
   keys: Record<string, string>;
 }
@@ -1669,7 +1729,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceModel: 'scribe_v3',
   voiceLanguage: '',
   keepInTray: true,
-  openAtLogin: false,
+  openAtLogin: true,
   hookPort: 47940,
   island: true,
   islandAutoHide: true,
@@ -2052,7 +2112,7 @@ export interface KryptPayState {
   on: boolean;
   hasKey: boolean;
   mode: 'test' | 'live' | null;
-  changes: 'none' | 'ask' | 'mode';
+  changes: 'none' | 'ask' | 'mode' | 'full';
   /** What GET /v1/account said at the last check. */
   account?: { shop: string; url: string; canSell: boolean; status: string; keyName: string; redacted: string; scopes: string[]; expiresAt: number | null };
   error?: string;
@@ -2088,6 +2148,10 @@ export interface BoardThread extends IslandThread {
   asks: number;
   /** Its goal's progress: "2/5", "met", "paused". */
   goal?: string;
+  /** It hit a limit and carries on by itself then. */
+  wait?: { until: number; why: string };
+  /** Who started it, when the person did not. */
+  from?: string;
 }
 
 /** A thread as the phone page shows it: the last messages, cut and with secrets hidden. */
@@ -2314,7 +2378,18 @@ export interface ScopeState {
   commits?: Array<{ sha: string; subject: string }>;
 }
 
+/** Where the person was when the window was unloaded in the tray (src/lib/rest.ts). */
+export interface LeftOff {
+  state: { activeThreadId: string | null; besideTid: string | null; recent: string[]; showChanges: boolean; showSide: boolean; showTerminal: boolean };
+  /** The message at the top of the view and where its top was, or how far down the page was. */
+  at?: { id?: string; y: number };
+}
+
 export interface Bootstrap {
+  /** This window was open before: it goes on where it was. */
+  left?: LeftOff;
+  /** Its threads, read together with the rest: asked for one by one, what happened in between was missed. */
+  leftViews?: ThreadView[];
   /** The person's home folder, for writing it as ~ in streamer mode. */
   home: string;
   projects: Project[];
@@ -2405,6 +2480,10 @@ export interface ThreadGoal {
   at: number;
   /** Stalled tries (electron/stall.ts): the folder after the last try and how it failed. */
   stall?: { tree?: string; out?: string; stalls?: number };
+  /** On hold until a limit resets. */
+  out?: true;
+  /** On hold until the thread's teammates are in. */
+  team?: true;
 }
 
 /** How a project's work is checked when a turn that changed files ends. */
@@ -2431,7 +2510,7 @@ export interface Verified {
   /** The whole task so far, when it took more than one turn. */
   task?: { turns: number; cost: number };
 }
-export type Did = 'up' | 'loop' | 'cache';
+export type Did = 'up' | 'loop' | 'cache' | 'clash';
 export type WorkKind = 'fix' | 'build' | 'tests' | 'tidy' | 'other';
 /** One turn of a task, from the journal. */
 export interface TaskRow {
@@ -2541,6 +2620,8 @@ export interface Automation {
   createdAt: number;
   lastRun?: number;
   nextRun?: number;
+  /** When a daily or cron run that was held back starts after all: the same day, once. */
+  owedAt?: number;
   /** Failures in a row; five turn it off. */
   failures: number;
   runs: AutomationRun[];
@@ -2841,6 +2922,14 @@ export interface ScanRun {
 
 /** A usage set the scan tried: a Token use preset (Claude Code threads), at another effort, or an agent with Auto model on or off. */
 /** One entry of the app's own log (electron/applog.ts). */
+/** A file the person put with a bug report (Settings, Logs and bug reports). */
+export interface ReportFile {
+  name: string;
+  data: Uint8Array;
+}
+/** What one report may carry. Discord takes 10 MB without a subscription, so more is of no use there. */
+export const REPORT_FILES = { most: 10, bytes: 25_000_000 };
+
 export interface LogLine {
   at: string;
   level: 'info' | 'warn' | 'error';

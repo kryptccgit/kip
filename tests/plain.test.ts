@@ -15,7 +15,7 @@ test('a command is shown whole, with its line breaks', () => {
   assert.deepEqual(askWords({ tool: 'Bash', title: 'Running Tidy up', input: { command, description: 'Tidy up' } }, ''), { title: 'Run this command', detail: command });
   // Codex: the whole command is the title, and what it was given may be a list or nothing.
   assert.equal(askWords({ tool: command, kind: 'execute', title: command, input: {} }, '').detail, command);
-  assert.equal(askWords({ tool: 'x', kind: 'execute', title: 'x', input: { command: ['bash', '-lc', 'ls'] } }, '').detail, 'bash -lc ls');
+  assert.equal(askWords({ tool: 'x', kind: 'execute', title: 'x', input: { command: ['bash', '-lc', 'ls'] } }, '').detail, 'ls');
 });
 test('what is cut is said', () => {
   const a = askWords({ tool: 'Bash', input: { command: 'y'.repeat(ASK_MAX + 1) } }, '');

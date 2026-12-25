@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { KIP, type ProviderConfig, type ThreadMeta } from '../shared/types';
 import * as agentlean from './agentlean';
+import * as agentpaths from './agentpaths';
 import * as projectruns from './projectruns';
 import * as store from './store';
 
@@ -13,6 +14,7 @@ export function readerOf(p: ProviderConfig | undefined): projectruns.Reader | nu
   if (!p || p.kind !== 'acp') return 'engine';
   const k = agentlean.kindOf(p);
   if (k) return k;
+  if (agentpaths.isKilo(p)) return 'kilo';
   if (p.id === 'opencode' || p.id === 'copilot' || p.id === 'grok') return p.id;
   // The same program added by hand under another name.
   const line = [p.command ?? '', ...(p.args ?? [])].join(' ');
@@ -37,6 +39,7 @@ export function allow(pid: string, parts: projectruns.Part[]): void {
 export function safeEnv(p: ProviderConfig, base: Record<string, string>, dirs: string[]): Record<string, string> | null {
   const reader = readerOf(p);
   if (reader === 'opencode') return { OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_CONFIG_PROJECT_DISABLE: '1' };
+  if (reader === 'kilo') return { KILO_DISABLE_PROJECT_CONFIG: '1' };
   if (reader === 'krypt') return { KRYPT_DISABLE_PROJECT_CONFIG: '1', KRYPT_CONFIG_PROJECT_DISABLE: '1' };
   if (reader !== 'codex') return null;
   let theirs: Record<string, unknown> = {};
@@ -54,7 +57,7 @@ export function safeEnv(p: ProviderConfig, base: Record<string, string>, dirs: s
 }
 
 /** Agents whose switch leaves the project's instruction files out too, so the app hands those over (agentkit.ts). */
-export const skipsRules = (meta: ThreadMeta): boolean => ['opencode', 'krypt'].includes(readerOf(store.provider(meta.provider ?? '')) ?? '');
+export const skipsRules = (meta: ThreadMeta): boolean => ['opencode', 'kilo', 'krypt'].includes(readerOf(store.provider(meta.provider ?? '')) ?? '');
 
 /** Said in the thread when it opens without them. */
 export const leftOut = (n: number): string =>

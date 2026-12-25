@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpFromLine, Check, Eye, EyeOff, GitBranch, GitCommitHorizontal, GitPullRequest, Loader2, Plus, RefreshCw, Rocket, ScanSearch, Settings2, Sparkles, Undo2, X } from 'lucide-react';
 import type { DiffScope, GitFile, GitState, PullRequestWatch, ScopeState } from '@shared/types';
 import { cls, timeAgo } from '../lib/format';
+import { hold } from '../lib/hold';
 import { modelGroups } from '../lib/models';
 import { NO_COMMENTS, useReview } from '../state/review';
 import { useApp } from '../state/store';
 import { DiffView, ReviewBar } from './DiffView';
 import { GlassSegmented } from './glass/GlassSegmented';
-import { ResizeHandle, roomRight, usePanelSize } from './Resize';
+import { ResizeHandle, usePanelSize } from './Resize';
+import { usePanel } from '../lib/shell';
 import { PanelHead } from './PanelHead';
 import { PopMenu } from './PopMenu';
 import { PullRequestView } from './PullRequestView';
@@ -292,6 +294,7 @@ const SCOPES: Array<{ value: DiffScope; label: string; title: string }> = [
 
 export function ChangesPanel({ tid, refreshKey, onClose }: { tid: string; refreshKey: number; onClose: () => void }) {
   const [width, setWidth, resetWidth] = usePanelSize('changes', Math.min(window.innerWidth * 0.46, 620));
+  const panel = usePanel();
   const [state, setState] = useState<GitState | null>(null);
   const [lastScope, setScopeState] = useState<DiffScope>(() => (localStorage.getItem('changes.scope') as DiffScope) || 'uncommitted');
   // The view is remembered for every thread. One with no turn yet has nothing under "Last turn": it opens on what is not
@@ -350,6 +353,7 @@ export function ChangesPanel({ tid, refreshKey, onClose }: { tid: string; refres
   const running = useApp((s) => !!s.running[tid]);
   // Files left out of the next commit, by path. Everything else is ticked, so a file that turns up is ticked.
   const [off, setOff] = useState<ReadonlySet<string>>(NO_PATHS);
+  useEffect(() => (off.size ? hold(() => true) : undefined), [off]);
   // The file whose "put it back?" question is open, and the button that opened it (focus goes back there).
   const [asking, setAsking] = useState<string | null>(null);
   const askedFrom = useRef<HTMLButtonElement | null>(null);
@@ -472,8 +476,8 @@ export function ChangesPanel({ tid, refreshKey, onClose }: { tid: string; refres
   };
 
   return (
-    <div style={{ width }} className="glass-card relative z-10 flex h-full min-w-[min(300px,calc(100%-340px))] shrink flex-col overflow-hidden rounded-none border-y-0 border-r-0">
-      <ResizeHandle side="left" size={width} set={setWidth} reset={resetWidth} min={300} max={roomRight} label="Changes panel" />
+    <div style={{ width, ...panel.style }} className={cls('glass-card relative z-10 flex h-full min-w-[min(300px,calc(100%-340px))] shrink flex-col overflow-hidden rounded-none', panel.border)}>
+      <ResizeHandle side={panel.handle} size={width} set={setWidth} reset={resetWidth} min={300} max={panel.room} label="Changes panel" />
       <PanelHead
         drag
         lead={

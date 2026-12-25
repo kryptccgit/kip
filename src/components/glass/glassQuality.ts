@@ -80,6 +80,19 @@ export function useLiveGlass(): boolean {
   return useSyncExternalStore(subscribe, liveGlassEnabled, liveGlassEnabled);
 }
 
+/** Whether this machine has room for a moving backdrop: not on Frost, chosen or fallen back to. Asking the system for less
+ *  transparency turns live glass off too, but says nothing about speed or motion, so a backdrop still moves then. */
+const roomToMove = (): boolean => quality === 'live' || (quality === 'auto' && !demoted);
+export function useRoomToMove(): boolean {
+  return useSyncExternalStore(subscribe, roomToMove, roomToMove);
+}
+
+/** Why a moving backdrop stands still on this machine: Auto fell back to Frost, or Frost was picked. */
+const standsFor = (): 'slow' | 'frost' | null => (roomToMove() ? null : quality === 'frost' ? 'frost' : 'slow');
+export function useStandsStill(): 'slow' | 'frost' | null {
+  return useSyncExternalStore(subscribe, standsFor, standsFor);
+}
+
 export interface GlassQualityState {
   quality: GlassQuality;
   /** Auto has fallen back to frost on this machine. */

@@ -584,7 +584,7 @@ export function AutomationsPage() {
     <div className="relative flex h-full flex-col">
       {/* The window's own buttons sit over this strip on Windows and Linux; Usage and Help sit left of them. */}
       <div className="drag h-10 shrink-0" />
-      <TopButtons className={cls('absolute top-1.5 z-20', window.krypt.platform === 'darwin' ? 'right-4' : 'right-[150px]')} />
+      <TopButtons className="absolute right-[max(1rem,var(--win-r,150px))] top-1.5 z-20" />
       <div className="no-drag flex min-h-0 flex-1 flex-col">
         <div className={cls('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pb-4', flows ? 'px-6' : 'mx-auto w-full max-w-[1000px] px-10 max-[1240px]:px-6')}>
           {!flows && editing && (
@@ -924,14 +924,14 @@ function Background() {
         <label className="flex items-center justify-between gap-6 py-2.5">
           <div>
             <div className="text-sm font-semibold text-white">Keep running in the tray</div>
-            <div className="text-xs text-krypt-muted">With an automation on, closing the window hides it instead of quitting.</div>
+            <div className="text-xs text-krypt-muted">Closing the window hides it instead of quitting.</div>
           </div>
           <Toggle on={settings.keepInTray} onChange={(v) => void save({ keepInTray: v })} />
         </label>
         <label className="flex items-center justify-between gap-6 py-2.5">
           <div>
             <div className="text-sm font-semibold text-white">Start with the computer</div>
-            <div className="text-xs text-krypt-muted">Opens in the tray at sign-in, so morning runs happen. Installed app only.</div>
+            <div className="text-xs text-krypt-muted">Waits in the tray after sign-in, so morning runs happen. Installed app only.</div>
           </div>
           <Toggle on={settings.openAtLogin} onChange={(v) => void save({ openAtLogin: v })} />
         </label>

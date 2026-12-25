@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Apple, ArrowLeft, Lightbulb, MessagesSquare, AudioLines, Boxes, ChevronRight, CircleDot, CircleUser, Clapperboard, Database, FileSearch, GitMerge, Image as ImageIcon, FileWarning, FlaskConical, ListChecks, type LucideIcon, SquarePen, Timer, Megaphone, Mic, Minimize2, Monitor, Network, RefreshCw, ScanText, Scissors, Search, Share2, Smartphone, Video, Wallet } from 'lucide-react';
+import { Apple, ArrowLeft, Lightbulb, MessagesSquare, AudioLines, Boxes, ChevronRight, CircleDot, CircleUser, Clapperboard, Database, FileSearch, GitMerge, Github, Image as ImageIcon, FileWarning, FlaskConical, ListChecks, type LucideIcon, SquarePen, Timer, Megaphone, Mic, Minimize2, Monitor, Network, RefreshCw, ScanText, Scissors, Search, Share2, Smartphone, Video, Wallet } from 'lucide-react';
 import { PLUGINS, PLUGIN_GROUPS, type PluginDef, type PluginStatus } from '@shared/plugins';
 import { useApp } from '../state/store';
 import { cls } from '../lib/format';
@@ -7,7 +7,9 @@ import { useStepScroll } from '../lib/stepScroll';
 import { AddedPlugins, CommunityPlugins } from './CommunityPlugins';
 import { useEscape } from './ui';
 import { BTN, BTN_PRIMARY } from './settings/parts';
-import { LabsMark, PluginDetail, PluginPill, PluginSwitch, pluginOn, pluginOs } from './settings/PluginsTab';
+import { SHORT } from '@shared/pluginsetup';
+import { needsSetup, PluginPageBody } from './PluginSetup';
+import { LabsMark, PluginPill, PluginSwitch, pluginOn, pluginOs } from './settings/PluginsTab';
 
 // Plugins: one section of the pages in HubPage.tsx, under Settings, Add-ons. A list by section, each plugin with its
 // icon, a line about it, its state and its switch; a click opens the plugin in full (setup steps, what is still
@@ -21,6 +23,7 @@ const ICONS: Record<PluginDef['id'], { icon: LucideIcon; tone: string }> = {
   editor: { icon: Clapperboard, tone: 'text-orange-300' },
   databases: { icon: Database, tone: 'text-sky-300' },
   codesearch: { icon: FileSearch, tone: 'text-teal-300' },
+  github: { icon: Github, tone: 'text-white/90' },
   gitlab: { icon: GitMerge, tone: 'text-orange-300' },
   issues: { icon: CircleDot, tone: 'text-emerald-300' },
   findings: { icon: Lightbulb, tone: 'text-amber-200' },
@@ -61,6 +64,8 @@ export function PluginsSection() {
   const [status, setStatus] = useState<PluginStatus[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<PluginDef['id'] | null>(null);
+  const settings = useApp((s) => s.settings);
+  const show = (id: PluginDef['id']): void => setOpenId(id);
   const [query, setQuery] = useState('');
   /** The search on GitHub is open, with what it was asked for. */
   const [finding, setFinding] = useState<{ words?: string; link?: string } | null>(null);
@@ -92,7 +97,7 @@ export function PluginsSection() {
   const at = useApp((s) => s.pluginAt);
   useEffect(() => {
     if (!at) return;
-    setOpenId(at);
+    show(at);
     useApp.setState({ pluginAt: null });
   }, [at]);
 
@@ -100,7 +105,7 @@ export function PluginsSection() {
 
   const open = openId ? PLUGINS.find((p) => p.id === openId) : undefined;
   const q = query.trim().toLowerCase();
-  const shown = useMemo(() => (q ? PLUGINS.filter((p) => `${p.name} ${p.blurb} ${p.gives}`.toLowerCase().includes(q)) : PLUGINS), [q]);
+  const shown = useMemo(() => (q ? PLUGINS.filter((p) => `${p.name} ${SHORT[p.id]} ${p.blurb} ${p.gives}`.toLowerCase().includes(q)) : PLUGINS), [q]);
   const os = pluginOs();
 
   return (
@@ -115,25 +120,23 @@ export function PluginsSection() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2.5">
                     <h1 className="glass-title truncate text-2xl font-bold tracking-tight">{open.name}</h1>
+                    {open.labs && <LabsMark />}
                     <PluginPill p={open} st={status?.find((s) => s.id === open.id)} />
                   </div>
-                  <div className="mt-0.5 text-sm text-krypt-muted">{open.blurb}</div>
+                  <div className="mt-0.5 text-sm text-krypt-muted">{SHORT[open.id]}</div>
                 </div>
                 <button className={cls(BTN, 'shrink-0')} disabled={busy} onClick={look}>
                   <RefreshCw className={cls('mr-1 inline h-3 w-3', busy && 'animate-spin')} /> {busy ? 'Checking' : 'Check again'}
                 </button>
-                <PluginSwitch p={open} recheck={look} />
               </div>
-              <div className="glass-card mt-6 rounded-2xl p-5">
-                <PluginDetail key={open.id} p={open} st={status?.find((s) => s.id === open.id)} recheck={look} />
-              </div>
+              <PluginPageBody key={open.id} p={open} st={status?.find((s) => s.id === open.id)} recheck={look} />
             </>
           ) : (
             <>
               <div className="flex items-start gap-4 pr-10">
                 <div className="min-w-0 flex-1">
                   <h1 className="glass-title text-3xl font-bold tracking-tight">Plugins</h1>
-                  <div className="mt-1 text-sm text-krypt-muted">{finding ? 'Skills, agents and connectors other people made. Add theirs, share yours.' : 'Extra abilities, built in. Some work as soon as you turn them on, some need a program or a key first. Open one to see.'}</div>
+                  <div className="mt-1 text-sm text-krypt-muted">{finding ? 'Skills, agents and connectors other people made. Add theirs, share yours.' : 'Extra abilities, built in. Flip a switch, or press Set up and follow along.'}</div>
                 </div>
                 {!finding && (
                   <button data-plugins-search className={cls(BTN_PRIMARY, 'mt-1 shrink-0 px-4 py-2')} onClick={() => setFinding({})}>
@@ -175,7 +178,7 @@ export function PluginsSection() {
                     {list.map((p) => (
                       <div key={p.id} className="group flex items-center gap-3 rounded-xl px-2.5 py-2.5 hover:bg-white/[0.04]">
                         {/* The row opens the plugin; the switch beside it is its own button. */}
-                        <button onClick={() => setOpenId(p.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                        <button onClick={() => show(p.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                           <Tile p={p} />
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center gap-2">
@@ -183,11 +186,17 @@ export function PluginsSection() {
                               {p.labs && <LabsMark />}
                               <PluginPill p={p} st={status?.find((s) => s.id === p.id)} />
                             </span>
-                            <span className="block truncate text-xs text-krypt-muted">{p.blurb}</span>
+                            <span className="block truncate text-xs text-krypt-muted">{SHORT[p.id]}</span>
                           </span>
                         </button>
-                        <PluginSwitch p={p} recheck={look} />
-                        <button onClick={() => setOpenId(p.id)} title={`Open ${p.name}`} className="rounded-lg p-1 text-white/30 hover:bg-white/10 hover:text-white">
+                        {status && p.routes[os] && !p.routes[os]!.elsewhere && needsSetup(p, pluginOn(settings, p), status.find((s) => s.id === p.id)) ? (
+                          <button data-row-setup={p.id} onClick={() => show(p.id)} className={cls(BTN, 'shrink-0')}>
+                            Set up
+                          </button>
+                        ) : (
+                          <PluginSwitch p={p} recheck={look} />
+                        )}
+                        <button onClick={() => show(p.id)} title={`Open ${p.name}`} className="rounded-lg p-1 text-white/30 hover:bg-white/10 hover:text-white">
                           <ChevronRight className="h-4 w-4" />
                         </button>
                       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AppWindow, Monitor, MonitorUp } from 'lucide-react';
+import { deskReach, pinned } from '@shared/desk';
 import type { DesktopState } from '@shared/types';
 import { useApp } from '../state/store';
 import { cls } from '../lib/format';
@@ -10,7 +11,7 @@ import { MENU_HEAD, MENU_ITEM, PopMenu } from './PopMenu';
 // With "Pick a window" on, the first click lists the open windows and the second picks what the agent gets.
 
 export function DeskButton({ tid, compact, acp }: { tid: string; compact: boolean; acp?: boolean }) {
-  const reach = useApp((s) => s.settings.desktopTools ?? 'off');
+  const reach = useApp((s) => deskReach(s.settings, window.krypt.platform, pinned(s.threads.find((t) => t.id === tid))));
   const pick = useApp((s) => !!s.settings.desktopOneWindow);
   const toast = useApp((s) => s.toast);
   const [st, setSt] = useState<DesktopState | null>(null);

@@ -1,5 +1,7 @@
-import { DEFAULT_CLAUDE, DEFAULT_ROUTING, KIP, TIERS, TIER_LABEL, type AgentState, type AgentGuess, type PricedModel, type RouteChoice, type RoutingSettings, type ThreadMeta, type Tier } from '../shared/types';
+import { DEFAULT_CLAUDE, DEFAULT_ROUTING, KIP, TIERS, TIER_LABEL, type AgentState, type AgentGuess, type LimitInfo, type PricedModel, type RouteChoice, type RoutingSettings, type ThreadMeta, type Tier } from '../shared/types';
 import { effortFor, guess, near, nothingToSort, onlyClaude, routable, serviceTiers, tiersFor, untouched } from '../shared/agentTiers';
+import { headOf, modelFull, type Head } from '../shared/headroom';
+import { plain } from '../shared/modelNames';
 import * as agentmodels from './agentmodels';
 import * as breaker from './breaker';
 import * as journal from './journal';
@@ -15,8 +17,8 @@ import * as store from './store';
 // conversation doesn't step down to a smaller model; it only steps up.
 
 export interface RouteDeps {
-  /** The highest share (0 to 1) of any Claude plan limit now, and whether a limit refused. */
-  claudeUse(): { use: number; rejected: boolean };
+  /** The newest readings of every AI's own limits. */
+  rows(): LimitInfo[];
   /** The text model, for judge: 'model'. */
   judge(tid: string, system: string, prompt: string): Promise<string>;
   log(level: 'info' | 'warn' | 'error', msg: string): void;
@@ -25,15 +27,12 @@ export interface RouteDeps {
 let deps: RouteDeps;
 export function init(d: RouteDeps): void {
   deps = d;
-  // A failover's rest lives only in memory, the thread's hold is saved (`failedOver`): after a restart, rest each
-  // model a thread moved off for what is left of it, as failover() did.
-  const now = Date.now();
-  for (const t of store.threads()) {
-    const f = t.failedOver;
-    const end = f ? (f.until ?? f.at + 30 * 60_000) : 0;
-    if (f && end > now && end > (resting.get(f.from) ?? 0)) resting.set(f.from, end);
-  }
 }
+
+const rows = (): LimitInfo[] => deps?.rows() ?? [];
+const head = (pid: string): Head => headOf(pid, rows(), Date.now());
+/** A conversation under way holds its service until this share: moving it sends all of it to a cold cache, and leaving it to run out stops it in the middle of a task. */
+const HOLD_AT = 95;
 
 /** How long Claude's cache keeps a conversation, from the last turn's cache writes: an hour on a Claude plan, five minutes on most API keys. */
 const cacheTtl = new Map<string, number>();
@@ -279,29 +278,16 @@ export function baseline(): string {
   return hard?.model ?? DEFAULT_CLAUDE;
 }
 
-/** Models that ran out (failover moved off them): skipped until then. */
-const resting = new Map<string, number>();
-export function rest(key: string, ms = 30 * 60_000): void {
-  resting.set(key, Date.now() + ms);
-}
-
-/** Marked out by the breaker (a quota or credit error with no backup): the whole account, or that one model. */
-function out(pid: string, model: string): boolean {
-  if (store.settings().breaker === false) return false;
-  return breaker.list().some((b) => b.key === pid || b.key === `${pid}::${model}`);
-}
-
 /** Whether Auto has any model it could send to now (Claude Code and model-server tiers; not agents, which route inside their own models). */
 export const anyUsable = (pid = 'claude'): boolean => TIERS.some((t) => tiersOn(pid)[t].some(usable));
 
 export function usable(key: string): boolean {
-  const until = resting.get(key);
-  if (until && until > Date.now()) return false;
   const { pid, model } = split(key);
   const p = store.provider(pid);
   // Nobody signed in to Claude here: its models would only answer "Not logged in", so the thread keeps its own.
   if (p?.kind === 'claude' && store.settings().claudeOut) return false;
-  return !!p && p.enabled && p.kind !== 'acp' && !!model && !out(pid, model);
+  if (!p || !p.enabled || p.kind === 'acp' || !model || breaker.outOf(pid, model)) return false;
+  return p.kind !== 'claude' || !modelFull(model, rows(), Date.now());
 }
 
 const isClaude = (key: string): boolean => store.provider(split(key).pid)?.kind === 'claude';
@@ -315,16 +301,47 @@ function matchWord(list: string, text: string): string | null {
 
 const HARD =
   /\b(refactor\w*|re-?architect\w*|architecture|redesign\w*|migrat\w+|rewrite|race conditions?|deadlocks?|memory leaks?|concurren\w+|security|vulnerab\w+|performance|optimi[sz]\w+|profil\w+|debug\w*|root cause|investigat\w+|implement\w*|from scratch|end[- ]to[- ]end|across the (?:codebase|code|repo|project)|whole (?:codebase|repo|project)|every file|all the files|design (?:a|an|the)|build (?:a|an|the)|plan (?:out|for|how))\b/i;
-const QUICK =
-  /^(?:what|where|which|who|when|how do i|how to|show me|list|explain|rename|fix (?:the |a |this )?typo|format|lint|run the|run it|commit|push|undo|revert|add a comment|bump|thanks|thank you|ok|okay|yes|no|yep|nope|continue|go on|go ahead|sounds good|looks good|lgtm|do it)\b/i;
-
+/** Words in front of what the message is about. */
+const LEAD = /^(?:(?:ok(?:ay)?|yes|yep|yeah|sure|no|nope|thanks?|thank you|ty|so much|a lot|great|cool|nice|perfect|sounds good|looks good|lgtm|hi|hey|hello|there|pls|please|now|and|also|then|so)\b[\s,.!:;-]*)+/i;
+/** A question that is looked up, not worked out. */
+const ASKS = /^(?:what(?:'?s)?(?! (?:i|we) (?:want|need))|where(?:'?s)?|which|who|how (?:do|to|many|much|does)|explain|show me|list (?:the|all|every|my|our))\b/i;
+/** These open a statement as often ("when I run it, it stops"): only with the question mark. */
+const MAYBE = /^(?:when|is|are|does|did|do (?:i|we|you)|has|have)\b/i;
+/** A hard word in one of these is only what is asked about: "where is the architecture doc", not "how do I migrate this". */
+const WHAT_IS = /^(?:what (?:does|is)|where|(?:is|are) there|explain what|show me|how do i run)\b/i;
+/** ? and its full-width and Arabic forms. */
+const ASKING = /[?\uFF1F\u061F]\s*$/;
+/** Asking for a cause: that has to be found first. */
+const DIG = /\b(?:why|how come|caus\w+|fail\w*|crash\w*|slow\w*|leak\w*|wrong|broken|flaky)\b/i;
+const TINY =
+  /^(?:commit|(?:push|pull)(?! the (?!branch|changes|commits?))|git \w+|lint|undo|revert|bump|rename|add a comment|fix (?:the |a |this )?typo|run (?:it|that|them|again|the (?:tests?|linter|build|app|server|dev server)|npm|npx|yarn|pnpm)|(?:start|stop|restart) (?:it|(?:the )?(?:dev )?(?:server|app))|format (?:it|this|(?:the |this )?(?:file|code)))\b|^that(?:'?s all| works)[\s.!]*$/i;
+const VERB =
+  '(?:fix|add|make|change|update|write|create|remove|delete|replace|convert|handle|stop|swap|apply|try|implement|clean|move|wire|build|do|sort|rename|refactor|install|deploy|migrate|improve|finish)';
+/** A second clause that asks for work, or a question with more to take in behind it. */
+const WORK = new RegExp(`(?:\\b(?:and|then|but)|[,;.?!])\\s+(?:\\w+\\s+){0,4}?${VERB}\\b|\\?\\s+(?:\\S+\\s+){3}`, 'i');
 const TASK = /\b(fix|add|make|change|update|write|create|remove|delete|move|replace|convert|handle|support|test|wire|hook up|set up|connect)\b/i;
+
+/** Phones and many keyboards write a curly apostrophe. */
+const straight = (text: string): string => text.replace(/[\u2018\u2019]/g, "'");
+/** Without what the message only quotes. One quoted word stays: a model's name is often put that way. */
+const unquoted = (text: string): string =>
+  straight(text)
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/["\u201C\u201D`]([^"\u201C\u201D`\s]*)["\u201C\u201D`]/g, '$1')
+    .replace(/["\u201C\u201D`][^"\u201C\u201D`]*["\u201C\u201D`]/g, ' ')
+    .trim();
 
 /** firm: the person's own doing (their hard words, Plan mode, asking for the top model), not a guess from the wording. */
 interface Judged {
   tier: Tier;
   why: string;
   firm?: boolean;
+  /** The person asked for this model or this size: a warm conversation moves too. */
+  asked?: boolean;
+  /** The model they named, provider::model. */
+  key?: string;
+  /** What the thread is on did not do: look at bigger models before smaller ones. */
+  rising?: boolean;
   /** Worth learning from (RouteChoice.learn). */
   learn?: 'cheap' | 'up';
 }
@@ -339,11 +356,20 @@ function lessonOf(learn: Judged['learn'], landed: Tier, meta: ThreadMeta): { lea
   return {};
 }
 
-/** The person asking for the top model or for more thought, in so many words. */
-const ASKED = /\b(use (?:opus|fable|the (?:best|biggest|strongest|top|smartest) model)|with (?:opus|fable)|on (?:opus|fable)|think (?:very |really )?(?:hard|harder|deeply|carefully)|ultrathink)\b/i;
-/** A follow-up saying the last try did not work. */
+const NOT = "(?<!\\b(?:don'?t|do not|not|never|no need to) )";
+/** The person asking for the top model or for more thought, in so many words. A model by its name: `byName`. */
+const ASKED = new RegExp(`${NOT}\\b(?:use (?:the|your) (?:best|biggest|strongest|top|smartest|most capable) model|think (?:very |really )?(?:hard|harder|deeply|carefully)|ultrathink)\\b`, 'i');
+const ASKED_LESS = new RegExp(`${NOT}\\buse (?:the|your) (?:cheapest|smallest|fastest) model\\b`, 'i');
+/**
+ * A follow-up saying the last try did not work: common phrases only. What a job is about ("the search does not work in
+ * Firefox") is not one, so most need "it" or "that", or stand at the start. A longer list was tried and does not reach
+ * new wordings; the Bigger model button does, in any language.
+ */
 const FAILED =
-  /\b(still (?:fail\w*|broken|wrong|not working|not fixed|happen\w*|crash\w*|doesn'?t work|does not work|the same)|did(?:n'?t| not) (?:work|fix|help)|does(?:n'?t| not) work|not fixed|same (?:error|bug|problem|issue|failure)|that'?s (?:wrong|not right|incorrect)|try again|you broke|broke it|worse now)\b/i;
+  /\b(?:still (?:\w+ )?(?:fail\w*|broken|wrong|not|isn'?t|doesn'?t|happen\w*|crash\w*|the same)|(?:is|are) still there|did(?:n'?t| not) (?:work|fix|help)|(?:it|that|this) does(?:n'?t| not) work|(?:not|isn'?t|wasn'?t) fixed|same (?:error|bug|problem|issue|failure)|nothing (?:has )?changed|that'?s (?:wrong|not right|not it|incorrect)|you broke|broke it|made it worse|worse now|wrong again|now (?:it|the \w+(?: \w+)?) (?:crash|fail|break)\w*|immer noch nicht|sigue sin|toujours pas|ainda n\u00E3o)\b|^(?:(?:no|nope|nah|hmm),? )?(?:(?:i )?still (?:see|get)\w*|not working|(?:the )?same thing|nothing happen\w*)\b|(?:^|[,.!;] ?|\b(?:please|just|you|then) )try again\b|\u8FD8\u662F\u4E0D|\u8FD8\u4E0D\u884C/i;
+/** Nothing but a yes to what the model proposed. Plain thanks is not one. */
+const GO =
+  /^(?:(?:ok(?:ay)?|yes|yep|yeah|sure|please|pls|lgtm|sounds good|looks good|go ahead|go on|go for it|(?:do|build|make|ship) (?:it|that|this|all of (?:it|them))|continue|keep going|carry on|approved?|proceed|(?:option |number )?\d|the (?:first|second|third|last) one|both|all of them|like that|then)\b[\s,.!]*)+$/i;
 const up = (t: Tier): Tier => TIERS[Math.min(TIERS.length - 1, rank(t) + 1)];
 
 /** A check has failed twice in a row on this thread's model, and the thread has not been sorted since. */
@@ -353,12 +379,167 @@ export const stepUpDue = (meta: ThreadMeta): boolean => !!meta.stepUp && !!meta.
  * A check failed again after a retry on the same model (a goal's check, a workflow's check, an automation's goal):
  * the thread's next message goes one tier up. The first failure is not a reason: the check's output is new to the
  * model, and most of what a second try gains comes from that, not from a bigger model. Only threads on Auto, and
- * only below the top tier.
+ * only with a bigger model above them.
  */
 export function failed(tid: string, inARow: number): void {
   const meta = store.thread(tid);
-  if (!meta || inARow < 2 || !wants(meta) || !meta.route || rank(meta.route.tier) >= rank('hard')) return;
-  store.updateThread(tid, { stepUp: Date.now() });
+  if (!meta || inARow < 2 || !wants(meta) || !meta.route || !above(meta, cfg()).length) return;
+  store.updateThread(tid, { stepUp: Date.now(), stepUpWhy: undefined });
+}
+
+/** The models of a thread's tiers, as `provider::model`: an agent's own, a server's own, or the person's. */
+function tiersOf(meta: ThreadMeta, c: RoutingSettings): RoutingSettings['tiers'] {
+  const pid = meta.provider ?? 'claude';
+  if (isAgent(pid)) {
+    const map = agentTiers(pid, meta.agent);
+    return Object.fromEntries(TIERS.map((t) => [t, map[t] ? [`${pid}::${map[t]}`] : []])) as RoutingSettings['tiers'];
+  }
+  // Background work on a model server while the tiers name only Claude: that server's own tiers, also when a newer Claude was switched in.
+  return (keptHome(meta, c) && own(pid)) || tiersOn(pid);
+}
+/** A run of the usage scan measures one service, and kept-home work has one: only that service's models. */
+const onlyOn = (meta: ThreadMeta, c: RoutingSettings): string | null => (meta.scan || keptHome(meta, c) ? (meta.provider ?? 'claude') : null);
+
+/** Can this thread be sent there now? */
+function open(meta: ThreadMeta, c: RoutingSettings, key: string): boolean {
+  const { pid, model } = split(key);
+  if (!isAgent(meta.provider ?? 'claude')) return usable(key) && (onlyOn(meta, c) ?? pid) === pid;
+  const opt = modelOption(meta.agent);
+  // Before the agent has started there is no list to check against: its start puts the value back only when it is offered.
+  return !breaker.outOf(pid, model) && (!opt || opt.choices.some((x) => x.value === model));
+}
+
+/**
+ * An agent's own reasoning level for a tier: the person's pick or the built-in one. With neither, the level is left where the
+ * agent has it: the efforts in `c.effort` were tuned for Claude, and on Codex they undid the saving (Sol at high costs what Astra does at low).
+ */
+function levelOf(meta: ThreadMeta, c: RoutingSettings, tier: Tier): string | undefined {
+  if (!c.autoEffort) return undefined;
+  const pid = meta.provider!;
+  const map = agentTiers(pid, meta.agent);
+  // Levels guessed for one model say nothing about others.
+  const g = guessOf(pid);
+  return effortFor(c, store.provider(pid), tier, g?.effort && TIERS.every((t) => map[t] === map[tier]) ? g : undefined);
+}
+
+/** Would this tier's model be the one the thread is on now, thinking as hard as it does now? */
+function same(meta: ThreadMeta, c: RoutingSettings, key: string, tier: Tier): boolean {
+  const pid = meta.provider ?? 'claude';
+  if (isAgent(pid)) {
+    const level = levelOf(meta, c, tier);
+    return split(key).model === (modelOption(meta.agent)?.value ?? split(meta.route?.key ?? '').model) && (!level || level === thoughtOption(meta.agent)?.value);
+  }
+  return key === `${pid}::${meta.model}` && (!c.autoEffort || !isClaude(key) || c.effort[tier] === meta.effort);
+}
+
+/** Where a step up may go: the tiers above the thread's own, the next one first, and never the model that just failed. */
+function above(meta: ThreadMeta, c: RoutingSettings): Tier[] {
+  const tiers = tiersOf(meta, c);
+  const top = isBackground(meta) ? rank(c.background.maxTier) : TIERS.length;
+  return TIERS.filter((t) => rank(t) > rank(meta.route?.tier ?? 'hard') && rank(t) <= top && tiers[t].some((k) => !same(meta, c, k, t)));
+}
+
+/** The person asks for a bigger model on this thread. Null: its next message goes up, one the app writes too. Else why not. */
+export function bigger(tid: string): string | null {
+  const meta = store.thread(tid);
+  if (!meta) return 'This thread is gone.';
+  const c = cfg();
+  if (!wants(meta)) return 'Auto is off in this thread. Pick a model in the model menu.';
+  if (!meta.route) return 'Auto has not picked a model here yet.';
+  // The runner sorts nothing while a thread is held on its backup (onBackup in runner.ts).
+  const f = meta.failedOver;
+  if (f && Date.now() < Math.max(f.at + 30 * 60_000, f.until ?? 0)) return 'This thread is on a backup model for now. Pick another one in the model menu.';
+  if (rank(meta.route.tier) >= rank('hard')) return `This thread is on the ${TIER_LABEL.hard} tier already, the top one.`;
+  if (isBackground(meta) && rank(meta.route.tier) >= rank(c.background.maxTier)) return `Background work stays at or below ${TIER_LABEL[c.background.maxTier]}. You can change that in Settings, Auto model.`;
+  const ways = above(meta, c);
+  if (!ways.length) return 'No bigger model is set for this thread.';
+  const tiers = tiersOf(meta, c);
+  if (!ways.some((t) => tiers[t].some((k) => open(meta, c, k) && !same(meta, c, k, t)))) return 'Every bigger model here is out right now.';
+  store.updateThread(tid, { stepUp: Date.now(), stepUpWhy: 'you asked for a bigger model' });
+  return null;
+}
+
+/** What may stand before "use …": the start of a sentence, or asking for it. "We use opus for this" is not asking. */
+const START = "(?:^|[\\n.,:;!?(]\\s{0,4}|\\b(?:and|but|(?:can|could|would|will) you|(?<!n'?t |not |never )(?:want|like)(?: you)? to)\\s+)(?:[-*]\\s+)?(?:(?:please|pls|just|now|then|also|ok|okay|so|instead)[\\s,]+)*";
+const BY_NAME = new RegExp(`${START}(?:use|switch (?:back )?to|run (?:(?:this|it|that|them) )?on)\\s+(?:the\\s+)?`, 'gi');
+/** What may stand behind the name: "use neon colors" and "use opus for the chat endpoint" are about the work. */
+const FOR_THIS = '\\s+(?:for|on) (?:this|that|it|these|those|everything|all of|the rest|now)\\b';
+const BEHIND = new RegExp(`^(?:[ \\t]*(?:$|[\\n.:;!?)])|\\s+[-\\u2013\\u2014]\\s|\\s*,\\s*(?:${VERB}|please|this|that|it|the|i)\\b|${FOR_THIS}|\\s+(?:here|instead|now|again|please|pls|from now on)\\b|\\s+(?:and|to)\\s+(?:then\\s+)?${VERB}\\b)`, 'i');
+/** Names that are also plain words need more than that. */
+const PLAIN_WORD = /^(?:small|medium|large|big|mini|max|plus|pro|fast|free|auto|default|lite|code|coder|chat|preview|latest|instruct)$/;
+
+interface Named {
+  tier: Tier;
+  key: string;
+  /** The model's id, and the name its agent shows. */
+  names: string[];
+}
+function namesIn(tiers: RoutingSettings['tiers'], a?: AgentState): Named[] {
+  const shown = modelOption(a)?.choices;
+  return TIERS.flatMap((tier) => tiers[tier].map((key) => ({ tier, key, names: [split(key).model, shown?.find((x) => x.value === split(key).model)?.name ?? ''].filter(Boolean) })));
+}
+
+const NUMBER = /^v?[\d.]+$/;
+/** "qwen3" is also "qwen": the letters in front count as the name. */
+const stem = (w: string): string => /^[a-z]{3,}(?=[\d.]*$)/.exec(w)?.[0] ?? w;
+
+/** How much of a model's name a text begins with. `one`: only this word of it. */
+function begins(text: string, names: string[]): { score: number; end: number; one?: string } | null {
+  const low = text.toLowerCase();
+  const full = names.find((n) => low.startsWith(n.toLowerCase()) && !/^[-.]?[a-z0-9]/.test(low.slice(n.length)));
+  if (full) return { score: 1000 + full.length, end: full.length, ...(/^[a-z]+$/i.test(full) ? { one: full.toLowerCase() } : {}) };
+  const parts = names.map((n) => plain(n).split(/[^a-z0-9.]+/).filter(Boolean));
+  const words = new Set(parts.flat().filter((w) => !NUMBER.test(w)).map(stem));
+  const next = /[\s/:_-]*([a-z0-9.]*[a-z0-9])/y;
+  const hits = new Set<string>();
+  const digits: string[] = [];
+  let end = 0;
+  for (let m = next.exec(low); m; m = next.exec(low)) {
+    if (NUMBER.test(m[1]) ? !hits.size : !words.has(stem(m[1]))) break;
+    if (NUMBER.test(m[1])) digits.push(m[1]);
+    else hits.add(stem(m[1]));
+    end = next.lastIndex;
+  }
+  if (!hits.size) return null;
+  // Most words first, then the version said, then the name with the fewest words left over: "flash" before "flash-lite".
+  const version = parts[0].find((w) => NUMBER.test(w));
+  return { score: hits.size * 100 + (digits.length && digits.join('.') === version ? 50 : 0) - (words.size - hits.size), end, ...(hits.size === 1 ? { one: [...hits][0] } : {}) };
+}
+
+/**
+ * The model of this thread's tiers that the person tells it to use, up or down, whoever makes it: "use astra for this",
+ * "switch to haiku". The words are read off the tiers' own model names. Null when none is named, or the words fit two alike.
+ */
+function byName(said: string, models: Named[], near: Tier): { hit: Named; said: string } | null {
+  // In a long message it stands at the start or the end.
+  const text = said.length > 4000 ? `${said.slice(0, 2000)}\n${said.slice(-2000)}` : said;
+  for (const m of text.matchAll(BY_NAME)) {
+    const after = text.slice(m.index + m[0].length);
+    const found = models.flatMap((x) => {
+      const b = begins(after, x.names);
+      return b ? [{ ...b, x, id: plain(x.names[0]) }] : [];
+    });
+    const top = Math.max(...found.map((f) => f.score));
+    const best = found.filter((f) => f.score === top);
+    if (!best.length || best.some((f) => f.id !== best[0].id)) continue;
+    const { end, one } = best[0];
+    const behind = after.slice(end).replace(/^[\s-]+(?:low|medium|high|xhigh|max)\b/i, '');
+    const model = /^\s+model\b/i.exec(behind);
+    if (!(one && PLAIN_WORD.test(one) && !model ? new RegExp(`^${FOR_THIS}`, 'i').test(behind) : BEHIND.test(model ? behind.slice(model[0].length) : behind))) continue;
+    return { hit: (best.find((f) => f.x.tier === near) ?? best[0]).x, said: after.slice(0, end).trim().toLowerCase() };
+  }
+  return null;
+}
+
+/** The person asking for a model or for a size, for this message. */
+function askedFor(text: string, meta: ThreadMeta, near: Tier, models: Named[]): Judged | null {
+  const m = byName(text, models, near);
+  const less = m ? null : ASKED_LESS.exec(text);
+  const more = m || less ? null : ASKED.exec(text);
+  const tier = m ? m.hit.tier : less ? 'small' : 'hard';
+  const said = m?.said ?? (less ?? more)?.[0].toLowerCase();
+  if (!said) return null;
+  return { tier, why: m ? `you asked for ${said}` : `you asked ("${said}")`, firm: true, asked: true, ...(m ? { key: m.hit.key } : {}), ...(meta.route && rank(meta.route.tier) < rank(tier) ? { learn: 'up' as const } : {}) };
 }
 
 /**
@@ -367,17 +548,21 @@ export function failed(tid: string, inARow: number): void {
  * 30% of that arm's bill. So a guess of hard starts on the everyday tier, and a thread goes up when something real
  * says so: a check failed twice, the person says the last try did not work, or they ask.
  */
-function settle(meta: ThreadMeta, text: string, j: Judged, c: RoutingSettings, machine: boolean): Judged {
-  if (stepUpDue(meta)) return { tier: up(meta.route!.tier), why: `its check failed twice on ${TIER_LABEL[meta.route!.tier]}`, firm: true, learn: 'up' };
+function settle(meta: ThreadMeta, raw: string, j: Judged, c: RoutingSettings, machine: boolean, models: Named[]): Judged {
+  const text = unquoted(raw);
+  const asked = machine && meta.route ? null : askedFor(text, meta, j.tier, models);
+  if (asked) return asked;
+  if (stepUpDue(meta)) return { tier: up(meta.route!.tier), why: meta.stepUpWhy ?? `its check failed twice on ${TIER_LABEL[meta.route!.tier]}`, firm: true, learn: 'up' };
   // Text the app wrote says nothing about the work: the thread keeps its tier (the step up above is the one exception).
   if (machine && meta.route) return { tier: meta.route.tier, why: meta.route.why, firm: true };
-  const asked = ASKED.exec(text);
-  if (asked) return { tier: 'hard', why: `you asked ("${asked[0].toLowerCase()}")`, firm: true, ...(meta.route && rank(meta.route.tier) < rank('hard') ? { learn: 'up' as const } : {}) };
-  if (c.cheapFirst === false || j.firm) return j;
-  if (meta.route && text.length < 600 && FAILED.test(text)) {
+  if (j.firm) return j;
+  if (meta.route && raw.length < 600 && FAILED.test(text)) {
     const t = rank(up(meta.route.tier)) > rank(j.tier) ? up(meta.route.tier) : j.tier;
-    return { tier: t, why: 'the last try did not work', firm: true, ...(rank(t) > rank(meta.route.tier) ? { learn: 'up' as const } : {}) };
+    return { tier: t, why: 'the last try did not work', firm: true, rising: true, ...(rank(t) > rank(meta.route.tier) ? { learn: 'up' as const } : {}) };
   }
+  // The model that made the plan does the work: only Claude's cache keeps a thread warm long enough to read one.
+  if (meta.route && rank(j.tier) < rank(meta.route.tier) && GO.test(text) && !matchWord(c.quickWords, raw)) return { tier: meta.route.tier, why: 'a go-ahead for the work this model planned', firm: true };
+  if (c.cheapFirst === false) return j;
   if (j.tier === 'hard') {
     // Learned per project from the run journal: where starting cheap kept having to go up, it costs more than it saves.
     if (c.learn !== false && meta.projectId && !meta.scan) {
@@ -403,11 +588,17 @@ export function rules(text: string, files: number, meta: ThreadMeta, c: RoutingS
   if (fenced > 40) return { tier: 'hard', why: 'a lot of pasted code' };
   const paths = new Set(text.match(/(?:@|\b)[\w./-]+\.(?:ts|tsx|js|jsx|py|rs|go|java|kt|cs|cpp|c|h|rb|php|swift|vue|svelte|css|html|json|md|sql|yml|yaml|toml)\b/g) ?? []);
   if (paths.size >= 4) return { tier: 'hard', why: `names ${paths.size} files` };
+  // Quick has to be earned: a question to look up, a thank you or a tiny job, and no more work behind it.
+  const said = straight(text).trim();
+  const rest = said.replace(LEAD, '');
+  const alone = !files && !fenced && text.length < 160 && !WORK.test(rest);
+  const asking = ASKING.test(said);
   const h = HARD.exec(text);
+  const lookup = !DIG.test(rest) && (ASKS.test(rest) || (asking && MAYBE.test(rest))) && (!h || WHAT_IS.test(rest));
+  if (alone && (lookup || !/[\p{L}\p{N}]/u.test(rest))) return { tier: 'small', why: 'a short question or reply' };
   if (h) return { tier: 'hard', why: `asks to ${h[1].toLowerCase()}` };
-  if (!files && !fenced && text.length < 160 && QUICK.test(text.trim())) return { tier: 'small', why: 'a short question or reply' };
-  // Short but asking for a change ("fix the bug in calc.py") is still a task.
-  if (!files && text.length < 40 && !TASK.test(text)) return { tier: 'small', why: 'a short message' };
+  if (alone && TINY.test(rest)) return { tier: 'small', why: 'a small job' };
+  if (alone && asking && text.length < 40 && !TASK.test(text) && !DIG.test(rest) && !/^(?:can|could|would|will) (?:you|u)\b/i.test(rest)) return { tier: 'small', why: 'a short question' };
   return { tier: 'normal', why: 'an ordinary task' };
 }
 
@@ -463,109 +654,87 @@ export function preview(text: string): Promise<RouteChoice | null> {
  */
 export async function choose(meta: ThreadMeta, text: string, files: number, idleSince: number, machine = false): Promise<RouteChoice | null> {
   const c = cfg();
-  if (isAgent(meta.provider ?? 'claude')) return chooseAgent(meta, text, files, idleSince, c, machine);
-  const bg = isBackground(meta);
+  const agent = isAgent(meta.provider ?? 'claude');
   // A side chat begins as a copy of its thread's conversation. On the same model and effort it reads that
-  // conversation from the cache; on any other it pays for all of it again. Unless the Claude plan is nearly out.
-  if (meta.side) {
+  // conversation from the cache; on any other it pays for all of it again. Unless its plan is nearly out.
+  if (meta.side && !agent) {
     const parent = store.thread(meta.side);
     const own = `${meta.provider ?? 'claude'}::${meta.model}`;
-    const u = deps.claudeUse();
-    const guarded = isClaude(own) && (u.rejected || (c.limitGuard.on && u.use * 100 >= c.limitGuard.at));
+    const h = head(split(own).pid);
+    const guarded = h.out || (c.limitGuard.on && (h.use ?? 0) * 100 >= c.limitGuard.at);
     if (parent && !guarded && usable(own) && Date.now() - Math.max(idleSince, parent.updatedAt) < warmMs(c, parent))
       return { tier: meta.route?.tier ?? 'normal', key: own, effort: meta.effort, why: "kept its thread's model, so the conversation comes from the cache", at: Date.now() };
   }
-  let { tier, why, learn } = settle(meta, text, await judged(meta.id, text, files, meta, c), c, machine);
-  const notes: string[] = [];
+  const to = await place(meta, text, files, idleSince, c, machine);
+  if (!to) return null;
+  const level = agent ? levelOf(meta, c, to.tier) : undefined;
+  const effort = c.autoEffort && isClaude(to.key) ? c.effort[to.tier] : undefined;
+  return { tier: to.tier, key: to.key, effort, ...(level ? { agentEffort: level } : {}), why: to.why, at: Date.now(), ...lessonOf(to.learn, to.tier, meta) };
+}
 
+/** One account: Claude is one whatever its entries are called, and a server is its address. */
+const oneAccount = (a: string, b: string): boolean => {
+  const x = store.provider(a);
+  const y = store.provider(b);
+  return a === b || (x?.kind === 'claude' && y?.kind === 'claude') || (!!x?.baseUrl && x.baseUrl === y?.baseUrl);
+};
+
+/**
+ * The tier and the model for a message: how hard it is, what the thread is on, then what can answer. An agent's tiers
+ * hold its own models only: it keeps its session, and only its model option moves. Null: the thread stays as it is.
+ */
+async function place(meta: ThreadMeta, text: string, files: number, idleSince: number, c: RoutingSettings, machine: boolean): Promise<{ tier: Tier; key: string; why: string; learn?: Judged['learn'] } | null> {
+  const bg = isBackground(meta);
+  const mine = meta.provider ?? 'claude';
+  const tiers = tiersOf(meta, c);
+  const j = settle(meta, text, await judged(meta.id, text, files, meta, c), c, machine, namesIn(tiers, isAgent(mine) ? meta.agent : undefined));
+  const step = stepUpDue(meta) && !j.asked;
+  let { tier, why } = j;
+  const notes: string[] = [];
   if (bg && rank(tier) > rank(c.background.maxTier)) {
     tier = c.background.maxTier;
     notes.push('background work stays at or below this tier');
   }
-  if (c.sticky && meta.route && !justCompacted(meta) && Date.now() - idleSince < warmMs(c, meta) && rank(tier) < rank(meta.route.tier)) {
+  const warm = !!(meta.sessionId || meta.route) && !justCompacted(meta) && Date.now() - idleSince < warmMs(c, meta);
+  if (c.sticky && !j.asked && meta.route && warm && rank(tier) < rank(meta.route.tier)) {
     why = `kept the model while the conversation is cached (on its own: ${TIER_LABEL[tier]}, ${why})`;
     tier = meta.route.tier;
   }
 
-  // Background work on a model server while the tiers name only Claude: that server's own tiers, also when a newer Claude was switched in.
-  const home = keptHome(meta, c);
-  const tiers = (home && own(meta.provider ?? 'claude')) || tiersOn(meta.provider ?? 'claude');
-  const { use, rejected } = deps.claudeUse();
-  // A run of the usage scan measures one service: Auto picks among that service's models only, and the plan guard stays out of it.
-  const scanned = meta.scan || home ? meta.provider ?? 'claude' : null;
-  const ok = (k: string): boolean => usable(k) && (!scanned || split(k).pid === scanned);
-  const guard = !scanned && TIERS.some((t) => tiers[t].some(isClaude)) && !(tiers[tier][0] && !isClaude(tiers[tier][0]) && usable(tiers[tier][0])) && (rejected || (c.limitGuard.on && use * 100 >= c.limitGuard.at && (bg || tier !== 'hard')));
-
-  let key: string | undefined;
-  let landed: Tier = tier;
-  if (guard) {
-    for (const t of order(tier, true)) {
-      key = tiers[t].find((k) => usable(k) && !isClaude(k));
-      if (key) {
-        landed = t;
-        break;
-      }
+  const find = (ways: Tier[], ok = (_k: string): boolean => true): { tier: Tier; key: string } | null => {
+    for (const t of ways) {
+      const key = tiers[t].find((k) => ok(k) && open(meta, c, k) && !(step && same(meta, c, k, t)));
+      if (key) return { tier: t, key };
     }
-    if (key) notes.push(`${rejected ? 'your Claude plan limit is reached' : `your Claude plan is at ${Math.round(use * 100)}%`}${landed !== tier ? `, so ${TIER_LABEL[landed]}'s model outside Claude` : ''}`);
-  }
-  if (!key) {
-    for (const t of order(tier)) {
-      key = tiers[t].find(ok);
-      if (key) {
-        landed = t;
-        break;
-      }
-    }
-  }
-  if (!key) return null;
-  if (landed !== tier && !guard) notes.push(`nothing usable in ${TIER_LABEL[tier]}`);
-
-  const effort = c.autoEffort && isClaude(key) ? c.effort[landed] : undefined;
-  return { tier: landed, key, effort, why: [why, ...notes].join('; '), at: Date.now(), ...lessonOf(learn, landed, meta) };
-}
-
-/**
- * Auto on another agent (ACP): the same sorting, then the model the person set for that tier in the agent's own
- * list (nearest tier first, smaller before bigger). The agent keeps its session; only its model option moves.
- * No Claude plan guard: the agent's limits are its own. A reasoning level goes with it only when the person picked
- * one for the tier or the app knows the agent (`effortFor`); the runner sets it on the agent's reasoning option.
- */
-async function chooseAgent(meta: ThreadMeta, text: string, files: number, idleSince: number, c: RoutingSettings, machine = false): Promise<RouteChoice | null> {
-  const pid = meta.provider!;
-  const map = agentTiers(pid, meta.agent);
-  const opt = modelOption(meta.agent);
-  let { tier, why, learn } = settle(meta, text, await judged(meta.id, text, files, meta, c), c, machine);
-  const notes: string[] = [];
-  if (isBackground(meta) && rank(tier) > rank(c.background.maxTier)) {
-    tier = c.background.maxTier;
-    notes.push('background work stays at or below this tier');
-  }
-  if (c.sticky && meta.route && !justCompacted(meta) && Date.now() - idleSince < warmMs(c, meta) && rank(tier) < rank(meta.route.tier)) {
-    why = `kept the model while the conversation is cached (on its own: ${TIER_LABEL[tier]}, ${why})`;
-    tier = meta.route.tier;
-  }
-  const ok = (v: string | undefined): v is string => {
-    if (!v) return false;
-    const until = resting.get(`${pid}::${v}`);
-    if (until && until > Date.now()) return false;
-    if (out(pid, v)) return false;
-    // Before the agent has started there is no list to check against: its start puts the value back only when it is offered.
-    return !opt || opt.choices.some((x) => x.value === v);
+    return null;
   };
-  let landed: Tier | undefined;
-  for (const t of order(tier)) {
-    if (ok(map[t])) {
-      landed = t;
-      break;
-    }
-  }
-  if (!landed) return null;
-  if (landed !== tier) notes.push(`nothing set for ${TIER_LABEL[tier]}`);
-  // Levels guessed for one model say nothing about others.
-  const g = guessOf(pid);
-  const same = g?.effort && TIERS.every((t) => map[t] === map[landed]) ? g : undefined;
-  // An agent's reasoning levels are its own: the person's pick or the built-in one for this tier. With neither, the level is left where the
-  // agent has it: the efforts in `c.effort` were tuned for Claude, and on Codex they undid the saving (Sol at high costs what Astra does at low).
-  const own = c.autoEffort ? effortFor(c, store.provider(pid), landed, same) : undefined;
-  return { tier: landed, key: `${pid}::${map[landed]}`, ...(own ? { agentEffort: own } : {}), why: [why, ...notes].join('; '), at: Date.now(), ...lessonOf(learn, landed, meta) };
+  const ways = step ? above(meta, c) : order(tier, j.rising);
+  // A model named outright, unless its service has refused or background work may not go that high.
+  const named = j.key && j.tier === tier && !head(split(j.key).pid).out ? find([tier], (k) => k === j.key) : null;
+  const to = named ?? find(ways);
+  if (!to) return null;
+  if (j.key && !named && j.tier === tier) notes.push('it cannot be used now');
+  const done = (at: { tier: Tier; key: string }, note?: string): Awaited<ReturnType<typeof place>> => ({ ...at, why: [why, ...notes, note].filter(Boolean).join('; '), learn: j.learn });
+  const landed = to.tier !== tier ? `nothing ${tiers[tier].length ? 'usable in' : 'set for'} ${TIER_LABEL[tier]}` : undefined;
+  // The plan guard, for whichever service comes first. An agent has only its own models, and a scan measures one service.
+  if (named || isAgent(mine) || onlyOn(meta, c)) return done(to, landed);
+
+  const first = split(to.key).pid;
+  const h = head(first);
+  const from = (pid: string): number => (warm && pid === mine ? Math.max(c.limitGuard.at, HOLD_AT) : c.limitGuard.at);
+  const past = (pid: string, at = from(pid)): boolean => {
+    const x = head(pid);
+    return x.out || (c.limitGuard.on && (x.use ?? 0) * 100 >= at);
+  };
+  const easy = bg || tier !== 'hard';
+  if (!past(first, c.limitGuard.at) || !(h.out || easy || (warm && first !== mine))) return done(to, landed);
+  const others = step ? ways : order(tier, true);
+  const away = (k: string): boolean => !oneAccount(split(k).pid, first);
+  const used = `${store.provider(first)?.name ?? first} is at ${Math.round((h.use ?? 0) * 100)}% of its limit`;
+  if (!past(first)) return done(to, find(others, away) ? `${used}; this conversation stays until ${from(first)}%` : landed);
+  // Moved here earlier and still cached here: it stays, for a hard message too when this service has a model for one.
+  const stay = warm && first !== mine ? find([tier], (k) => away(k) && split(k).pid === mine && !past(mine)) : null;
+  const other = stay ?? (h.out || easy ? find(others, (k) => away(k) && !past(split(k).pid)) : null) ?? (h.out ? find(others, (k) => away(k) && !head(split(k).pid).out) : null);
+  if (!other) return done(to, landed);
+  return done(other, `${h.out ? `${store.provider(first)?.name ?? first} has reached its limit` : used}${other.tier !== tier ? `, so ${TIER_LABEL[other.tier]}'s model on another service` : ''}`);
 }

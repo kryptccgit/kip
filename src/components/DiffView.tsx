@@ -1,6 +1,6 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ChevronDown, MessageSquare, Send, ShieldAlert } from 'lucide-react';
-import { anchorOf, parseDiff, type DiffRow } from '../lib/diff';
+import { anchorOf, cells, parseDiff, type DiffRow } from '../lib/diff';
 import { cls } from '../lib/format';
 import { NO_COMMENTS, proveMessage, reviewMessage, unproven, useReview, whereOf, type DiffComment } from '../state/review';
 import { useApp } from '../state/store';
@@ -99,15 +99,47 @@ function CommentCard({ c, editing, onEdit, onRemove }: { c: DiffComment; /** The
   );
 }
 
+/** Rows drawn at once: more than any screen shows. */
+const FIRST = 200;
+/** Rows kept together: adding more leaves those that are there alone, and a block out of sight is not laid out. */
+const BLOCK = 50;
+/** How long adding some may hold the window up. */
+const SLICE_MS = 30;
+
+/** How many of the rows to draw now: a screenful at once, the rest bit by bit. Drawing 10,000 in one go froze the window for 2 seconds. */
+function useGrowing(of: string, total: number): number {
+  const [grown, setGrown] = useState({ of, rows: FIRST });
+  const step = useRef({ rows: BLOCK, at: 0 });
+  // Another file begins again, also one that was all there before.
+  const rows = grown.of === of ? grown.rows : FIRST;
+  if (grown.of !== of) setGrown({ of, rows });
+  useEffect(() => {
+    if (rows >= total) return;
+    const s = step.current;
+    // As many as this computer gets done in time, by how long the ones before took.
+    if (s.at) s.rows = Math.min(1000, Math.max(BLOCK, Math.round((s.rows * SLICE_MS) / Math.max(1, performance.now() - s.at) / BLOCK) * BLOCK));
+    s.at = 0;
+    const t = setTimeout(() => {
+      s.at = performance.now();
+      setGrown({ of, rows: rows + s.rows });
+    });
+    return () => clearTimeout(t);
+  }, [of, rows, total]);
+  return Math.min(rows, total);
+}
+
 type Draft =
   /** A new comment, on the line that reads `code` at this place. */
   | { side: 'new' | 'old'; line: number; code: string }
   /** A change to a comment that is there. */
   | { id: string };
 
-export function DiffView({ tid, path, text }: { tid: string; path: string; text: string }) {
+/** Kept as it is while a reply streams beside it: the panel is drawn again for every piece of text, and a big diff is the dearest thing on it. */
+export const DiffView = memo(function DiffView({ tid, path, text }: { tid: string; path: string; text: string }) {
   const rows = useMemo(() => parseDiff(text), [text]);
   const pad = useMemo(() => Math.max(3, String(rows.reduce((m, r) => Math.max(m, r.old ?? 0, r.now ?? 0), 0)).length), [rows]);
+  // Blocks out of sight have no width, so the longest line is worked out: else the sideways scroll would change on the way down.
+  const wide = useMemo(() => `max(100%, calc(${rows.reduce((m, r) => (r.text.length * 4 + 1 > m ? Math.max(m, cells(` ${r.text}`)) : m), 0) + 2 * pad + 1}ch + 48px))`, [rows, pad]);
   const all = useReview((s) => s.byThread[tid] ?? NO_COMMENTS);
   const { add, update, remove } = useReview.getState();
   // What is being written. The diff is redrawn under it whenever the agent edits the file, so the draft is held by
@@ -166,59 +198,78 @@ export function DiffView({ tid, path, text }: { tid: string; path: string; text:
       />
     ) : null;
 
+  const shown = useGrowing(`${tid} ${path}`, rows.length);
+  // Another file begins at its top: the place in the last one means nothing in it, and may not be drawn yet.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [tid, path]);
+  // The same element again is not drawn again: what is there stays as it is while more is added.
+  const blocks = useMemo(() => new Map<number, JSX.Element>(), [rows, pad, placed, draft, writingAt, tid, path]);
+
   // Pinned to the visible width, so a long line scrolled sideways doesn't take the comment with it.
   const SHELF = 'sticky left-0 w-[100cqw] space-y-1.5 border-y border-white/[0.06] bg-[#0e0e12] px-3 py-2 font-sans';
 
+  const row = (r: DiffRow, i: number): JSX.Element => {
+    const at = anchorOf(r);
+    const filed = at ? placed.get(keyOf(at.side, at.line)) : undefined;
+    const here = filed ? filed.filter((c) => c.code === r.text) : NO_COMMENTS;
+    const writing = writingAt === i;
+    return (
+      <Fragment key={i}>
+        <DiffLine i={i} kind={r.kind} text={r.text} old={r.old} now={r.now} pad={pad} marked={here.length > 0} />
+        {(here.length > 0 || writing) && (
+          <div onClick={(e) => e.stopPropagation()} className={SHELF}>
+            {here.map((c) => (
+              <CommentCard
+                key={c.id}
+                c={c}
+                editing={
+                  draft && 'id' in draft && draft.id === c.id ? (
+                    <CommentEditor
+                      initial={typed.current}
+                      existing
+                      onType={(t) => (typed.current = t)}
+                      onSave={(t) => {
+                        update(tid, c.id, t);
+                        end();
+                      }}
+                      onCancel={end}
+                    />
+                  ) : null
+                }
+                onEdit={() => begin({ id: c.id }, c.text)}
+                onRemove={() => remove(tid, c.id)}
+              />
+            ))}
+            {writing && newComment()}
+          </div>
+        )}
+      </Fragment>
+    );
+  };
+  const block = (n: number): JSX.Element => {
+    const from = n * BLOCK;
+    const to = Math.min(rows.length, from + BLOCK);
+    // A line is 1.625 high (leading-relaxed).
+    const el = blocks.get(n) ?? <div key={n} style={{ contentVisibility: 'auto', containIntrinsicHeight: `auto ${(to - from) * 1.625}em` }}>{rows.slice(from, to).map((r, i) => row(r, from + i))}</div>;
+    blocks.set(n, el);
+    return el;
+  };
+
   return (
-    <div className="min-h-0 flex-1 overflow-auto bg-black/30 font-mono text-[11.5px] leading-relaxed [container-type:inline-size]">
-      <div className="w-max min-w-full py-2" onClick={onClick}>
+    <div ref={box} className="min-h-0 flex-1 overflow-auto bg-black/30 font-mono text-[11.5px] leading-relaxed [container-type:inline-size]">
+      <div className="w-max py-2" style={{ minWidth: wide }} onClick={onClick}>
         {draft && !('id' in draft) && writingAt < 0 && (
           <div onClick={(e) => e.stopPropagation()} className={SHELF}>
             {newComment(`${path}:${draft.line} changed while you wrote. The comment still quotes the line as it was.`)}
           </div>
         )}
-        {rows.map((r, i) => {
-          const at = anchorOf(r);
-          const filed = at ? placed.get(keyOf(at.side, at.line)) : undefined;
-          const here = filed ? filed.filter((c) => c.code === r.text) : NO_COMMENTS;
-          const writing = writingAt === i;
-          return (
-            <Fragment key={i}>
-              <DiffLine i={i} kind={r.kind} text={r.text} old={r.old} now={r.now} pad={pad} marked={here.length > 0} />
-              {(here.length > 0 || writing) && (
-                <div onClick={(e) => e.stopPropagation()} className={SHELF}>
-                  {here.map((c) => (
-                    <CommentCard
-                      key={c.id}
-                      c={c}
-                      editing={
-                        draft && 'id' in draft && draft.id === c.id ? (
-                          <CommentEditor
-                            initial={typed.current}
-                            existing
-                            onType={(t) => (typed.current = t)}
-                            onSave={(t) => {
-                              update(tid, c.id, t);
-                              end();
-                            }}
-                            onCancel={end}
-                          />
-                        ) : null
-                      }
-                      onEdit={() => begin({ id: c.id }, c.text)}
-                      onRemove={() => remove(tid, c.id)}
-                    />
-                  ))}
-                  {writing && newComment()}
-                </div>
-              )}
-            </Fragment>
-          );
-        })}
+        {Array.from({ length: Math.ceil(shown / BLOCK) }, (_, n) => block(n))}
       </div>
     </div>
   );
-}
+});
 
 /**
  * The thread's waiting comments: how many, the list on request, and Send to agent, which turns them into

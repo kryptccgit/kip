@@ -14,7 +14,7 @@ export interface Part {
   text: string;
 }
 /** Which files count: the built-in engine's (any model on it), or an agent's own. Null: an agent whose files are not known. */
-export type Reader = 'engine' | 'codex' | 'gemini' | 'qwen' | 'opencode' | 'krypt' | 'copilot' | 'grok';
+export type Reader = 'engine' | 'codex' | 'gemini' | 'qwen' | 'opencode' | 'kilo' | 'krypt' | 'copilot' | 'grok';
 
 type Any = Record<string, unknown>;
 const obj = (v: unknown): Any => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Any) : {});
@@ -143,9 +143,12 @@ function gemini(dir: string, own: '.gemini' | '.qwen', out: Part[]): void {
   for (const n of names(path.join(dir, own, 'extensions'))) out.push(part('extension', [n, read(path.join(dir, own, 'extensions', n, `${own === '.qwen' ? 'qwen' : 'gemini'}-extension.json`))], `Extension: ${n}`));
 }
 
-function opencode(dir: string, word: 'opencode' | 'krypt', out: Part[]): void {
-  for (const base of ['', `.${word}`])
-    for (const f of [`${word}.json`, `${word}.jsonc`]) {
+function opencode(dir: string, word: 'opencode' | 'kilo' | 'krypt', out: Part[]): void {
+  // Kilo reads OpenCode's file names too, and the folder its editor extension had first (its config/paths.ts, 7.11.2).
+  const homes = word === 'kilo' ? ['.kilo', '.kilocode'] : [`.${word}`];
+  const files = (word === 'kilo' ? ['kilo', 'opencode'] : [word]).flatMap((n) => [`${n}.json`, `${n}.jsonc`]);
+  for (const base of ['', ...homes])
+    for (const f of files) {
       const s = json(path.join(dir, base, f), base ? `${base}/${f}` : f, out);
       if (!s) continue;
       servers(fromJson({ mcp: s.mcp }), out);
@@ -157,15 +160,16 @@ function opencode(dir: string, word: 'opencode' | 'krypt', out: Part[]): void {
         if (typeof obj(v).npm === 'string' || typeof url === 'string') out.push(part('provider', [n, obj(v).npm ?? '', url ?? ''], `Model service "${n}": ${[obj(v).npm, url].filter(Boolean).join(' ')}`));
       }
     }
-  for (const d of ['plugin', 'plugins', 'tool', 'tools'])
-    for (const n of names(path.join(dir, `.${word}`, d))) if (/\.[cm]?[jt]sx?$/i.test(n)) out.push(part('code', [d, n, read(path.join(dir, `.${word}`, d, n))], `Code file: .${word}/${d}/${n}`));
+  for (const h of homes)
+    for (const d of ['plugin', 'plugins', 'tool', 'tools'])
+      for (const n of names(path.join(dir, h, d))) if (/\.[cm]?[jt]sx?$/i.test(n)) out.push(part('code', [d, n, read(path.join(dir, h, d, n))], `Code file: ${h}/${d}/${n}`));
 }
 
 function at(reader: Reader, dir: string, mcp: boolean, out: Part[]): void {
   if (reader === 'engine') return engine(dir, mcp, out);
   if (reader === 'gemini') return gemini(dir, '.gemini', out);
   if (reader === 'qwen') return gemini(dir, '.qwen', out);
-  if (reader === 'opencode' || reader === 'krypt') return opencode(dir, reader, out);
+  if (reader === 'opencode' || reader === 'kilo' || reader === 'krypt') return opencode(dir, reader, out);
   if (reader === 'codex') {
     const toml = read(path.join(dir, '.codex', 'config.toml'));
     if (toml !== null) {

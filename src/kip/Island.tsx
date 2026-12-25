@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AppWindow, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, EyeOff, Loader2, Mic, Monitor, Pin, PinOff, Play, Plus, Send, Square, X, Zap } from 'lucide-react';
+import { AppWindow, ArrowUpToLine, Check, CheckCheck, ChevronDown, ChevronUp, CircleAlert, Loader2, Mic, Monitor, Pin, PinOff, Play, Plus, Send, Square, X, Zap } from 'lucide-react';
 import type { IslandAsk, IslandState, IslandThread, Task } from '@shared/types';
 import { unmark } from '@shared/unmark';
 import { islandKey } from '../lib/keys';
@@ -14,6 +14,7 @@ import { Kip, KipFace, type Mood } from './Kip';
 
 const cls = (...c: Array<string | false | null | undefined>): string => c.filter(Boolean).join(' ');
 const LEAVE_MS = 450;
+const FLASH_MS = 6000;
 
 export const DOT: Record<IslandThread['status'], string> = {
   working: 'bg-krypt-purple animate-ping-slow',
@@ -47,7 +48,7 @@ export function AskCard({ ask, open = (tid) => void window.krypt.island.open(tid
     void window.krypt.decide(ask.tid, ask.itemId, { kind: 'checkpoint', go }).finally(() => setBusy(false));
   };
   return (
-    <div className="animate-pop-in rounded-xl border border-amber-400/35 bg-amber-500/[0.08] p-2.5">
+    <div data-guard className="animate-pop-in rounded-xl border border-amber-400/35 bg-amber-500/[0.08] p-2.5">
       <div className="flex items-center gap-1.5 text-[11px] text-amber-200/90">
         <CircleAlert className="h-3 w-3" />
         <span className="truncate font-semibold">{ask.thread}</span>
@@ -204,13 +205,16 @@ export function Island() {
         window.setTimeout(() => input.current?.focus(), 30);
       }),
     ];
-    // The flash closes by itself: look again every couple of seconds.
-    const t = window.setInterval(() => tick((n) => n + 1), 2000);
-    return () => {
-      offs.forEach((off) => off());
-      window.clearInterval(t);
-    };
+    return () => offs.forEach((off) => off());
   }, []);
+  // The flash closes by itself: drawn once more when its time is up.
+  const flashAt = s?.flash?.at;
+  useEffect(() => {
+    const left = (flashAt ?? 0) + FLASH_MS - Date.now();
+    if (left <= 0) return;
+    const t = window.setTimeout(() => tick((n) => n + 1), left + 20);
+    return () => window.clearTimeout(t);
+  }, [flashAt]);
 
   // Main lets the island take the mouse only over this box.
   useLayoutEffect(() => {
@@ -260,7 +264,7 @@ export function Island() {
   const threads = s?.threads ?? [];
   const asks = s?.asks ?? [];
   const kip = s?.kip;
-  const flash = s?.flash && Date.now() - s.flash.at < 6000 ? s.flash : undefined;
+  const flash = s?.flash && Date.now() - s.flash.at < FLASH_MS ? s.flash : undefined;
   const working = threads.filter((t) => t.status === 'working').length;
   const recording = voice.state !== 'idle';
   const autoHide = !!s?.autoHide;
@@ -279,7 +283,7 @@ export function Island() {
       if (r) window.krypt.island.rect({ x: r.x, y: r.y, w: r.width, h: r.height });
     };
     send();
-    const t = window.setTimeout(send, 340);
+    const t = window.setTimeout(send, 190);
     return () => window.clearTimeout(t);
   }, [hidden, s?.tucked]);
 
@@ -325,7 +329,7 @@ export function Island() {
     <span className="text-white/80">{working} working</span>
   ) : null;
 
-  // Tucked by its eye button: nothing but a small arrow at the top edge, seen only under the mouse (or in amber while
+  // Tucked by its button: nothing but a small arrow at the top edge, seen only under the mouse (or in amber while
   // something waits on the person). Hover alone never brings the bar back, so the tabs of the window under it stay
   // reachable; a click on the arrow does.
   if (s?.tucked) {
@@ -337,7 +341,7 @@ export function Island() {
           title="Bring Kip's bar back"
           onClick={() => void window.krypt.island.tuck(false)}
           className={cls(
-            'flex h-[14px] w-[56px] cursor-pointer items-center justify-center rounded-b-lg border border-t-0 bg-black transition-opacity duration-200',
+            'flex h-[14px] w-[56px] cursor-pointer items-center justify-center rounded-b-lg border border-t-0 bg-black transition-opacity duration-150',
             asks.length ? 'border-amber-400/60 text-amber-300 opacity-100' : hover ? 'border-white/20 text-white/80 opacity-100' : 'border-transparent opacity-0',
           )}
         >
@@ -352,9 +356,10 @@ export function Island() {
       <div
         ref={box}
         className={cls(
-          'flex flex-col overflow-hidden border border-t-0 border-white/10 bg-black text-white shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)] transition-all duration-300',
+          'flex flex-col overflow-hidden border border-t-0 border-white/10 bg-black text-white shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)] transition-all duration-150',
           open ? 'w-[560px] rounded-b-[26px]' : summary ? 'w-[260px] rounded-b-2xl' : 'w-[150px] rounded-b-2xl',
-          hidden && 'opacity-0',
+          // Out of sight nothing moves: his eyes and the dots had this window drawn 60 times a second for as long as an agent worked.
+          hidden && 'opacity-0 [&_*]:![animation:none]',
         )}
         // Hidden, the box sits just above the screen: main's hit test still counts the top edge over it, so touching it there brings the notch down.
         style={{ maxHeight: open ? 540 : 34, transform: hidden ? 'translateY(-100%)' : undefined, transitionTimingFunction: 'cubic-bezier(0.2, 0.9, 0.3, 1.1)' }}
@@ -383,7 +388,7 @@ export function Island() {
                   minimize();
                   void window.krypt.island.tuck(true);
                 }} className="rounded-md p-1 text-white/45 transition hover:bg-white/10 hover:text-white">
-                <EyeOff className="h-3.5 w-3.5" />
+                <ArrowUpToLine className="h-3.5 w-3.5" />
               </button>
             </div>
           )}

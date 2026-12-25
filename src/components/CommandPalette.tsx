@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Brain, EyeOff, Activity, CheckCheck, Gauge, Play, Compass, NotebookPen, Archive, ArchiveRestore, Code2, Columns2, Columns3, FileDown, FolderOpen, FolderPlus, GitBranchPlus, GitCompareArrows, GitFork, History, MessageSquare, MessageSquarePlus, MessagesSquare, MonitorPlay, Pin, Search, Server, Target, Settings, SquareTerminal, Zap, Puzzle, CircleDot } from 'lucide-react';
+import { Brain, Radio, Activity, CheckCheck, Gauge, Play, Compass, NotebookPen, Archive, ArchiveRestore, Code2, Columns2, Columns3, FileDown, FolderOpen, FolderPlus, GitBranchPlus, GitCompareArrows, GitFork, History, MessageSquare, MessageSquarePlus, MessagesSquare, MonitorPlay, Pin, Search, Server, Target, Settings, SquareTerminal, Zap, Puzzle, CircleDot, Home, LayoutDashboard, Moon, Palette as PaletteIcon, Sun, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { cleanHomes, profilesOf } from '@shared/profile';
 import { KIP } from '@shared/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp, type SettingsTab } from '../state/store';
@@ -9,8 +10,11 @@ import { openPlate, usePlates } from '../lib/plates';
 import { PlateIcon } from './PlateIcon';
 import { RefreshCcwDot } from 'lucide-react';
 import { cls, timeAgo } from '../lib/format';
+import { useLookNow } from '../lib/look';
+import { setLook } from './settings/customize/live';
 import { keyLabel, type KeyActionId } from '../lib/keys';
 import { closeLooks } from '../lib/front';
+import { nextProfile, showHome, useCustomKeys, wearProfile } from '../lib/customKeys';
 import { newThreadProject } from '../lib/newThread';
 import { openGoalEditor } from './ContextMeter';
 import { openLogs } from './settings/LogsSection';
@@ -33,6 +37,7 @@ interface Row {
 const ICON = 'h-4 w-4 shrink-0 text-krypt-muted';
 
 export function CommandPalette() {
+  useCustomKeys();
   const show = useApp((s) => s.showPalette);
   if (!show) return null;
   return createPortal(<Palette />, document.body);
@@ -57,11 +62,17 @@ function Palette() {
   const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => void window.krypt.editors().then(setEditors), []);
-  // Messages: searched in the main process, a moment after typing stops.
+  useEffect(() => window.krypt.searchReady(), []);
+  // Messages: searched away from the window, a moment after typing stops.
   useEffect(() => {
     if (q.trim().length < 2) return setHits([]);
-    const t = setTimeout(() => void window.krypt.searchThreads(q).then(setHits), 160);
-    return () => clearTimeout(t);
+    // An answer that comes after the words changed is not shown under the new ones.
+    let live = true;
+    const t = setTimeout(() => void window.krypt.searchThreads(q).then((r) => live && setHits(r)), 160);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [q]);
 
   const active = s.threads.find((t) => t.id === s.activeThreadId);
@@ -70,6 +81,8 @@ function Palette() {
   // Shortcuts as they are bound now (Settings, Keys).
   const keys = useApp((st) => st.settings.keys);
   const key = (a: KeyActionId): string => keyLabel(a, keys, window.krypt.platform === 'darwin');
+  // The profiles and home screens are read from settings: again when those change, not on every keystroke.
+  const [mine, using, homes] = useApp(useShallow((st) => [st.settings.profiles, st.settings.profileId, st.settings.homes]));
 
   const rows: Row[] = useMemo(() => {
     // With it goes the dialog it was opened over (Activity, the Board), or what was picked would open behind that.
@@ -105,6 +118,8 @@ function Palette() {
       if (s.views[active.id]?.items.length) actions.push({ id: 'find', group: 'Actions', icon: <Search className={ICON} />, label: 'Find in this thread', detail: 'Search your messages and the agent’s text', hint: key('find'), run: inThread(() => s.openFind()) });
       actions.push({ id: 'changes', group: 'Actions', icon: <GitCompareArrows className={ICON} />, label: 'Changes, commit and push', hint: key('changes'), run: inThread(() => s.setShowChanges(!s.showChanges), () => s.setShowChanges(true)) });
       actions.push({ id: 'term', group: 'Actions', icon: <SquareTerminal className={ICON} />, label: 'Terminal', hint: key('terminal'), run: inThread(() => s.setShowTerminal(!s.showTerminal), () => s.setShowTerminal(true)) });
+      actions.push({ id: 'live', group: 'Actions', icon: <Radio className={ICON} />, label: 'Live: watch what it does', detail: 'The file, terminal or window it works in, beside the chat', hint: key('live'), run: inThread(() => s.setShowLive(!s.showLive), () => s.setShowLive(true)) });
+      actions.push({ id: 'live-window', group: 'Actions', icon: <Radio className={ICON} />, label: 'Live window', detail: 'Every AI that is working, in a window of its own', run: go(() => void window.krypt.live.show()) });
       if (active.projectId !== KIP || active.preview) actions.push({ id: 'preview', group: 'Actions', icon: <MonitorPlay className={ICON} />, label: 'Preview the app', detail: 'Its dev server or an HTML file, beside the chat', hint: key('preview'), run: inThread(() => s.setShowPreview(!s.showPreview), () => s.setShowPreview(true)) });
       for (const e of editors) actions.push({ id: `ed:${e.id}`, group: 'Actions', icon: <Code2 className={ICON} />, label: `Open in ${e.name}`, run: go(() => void window.krypt.openInEditor(e.id, active.id)) });
       if (active.projectId !== KIP && !active.side) actions.push({ id: 'checks', group: 'Actions', icon: <CheckCheck className={ICON} />, label: 'Checked work in this project', detail: 'Run its tests when the agent says it is done, and send failures back', run: go(() => useApp.setState({ showChecks: { pid: active.projectId } })) });
@@ -126,12 +141,20 @@ function Palette() {
       actions.push({ id: 'keep-scratch', group: 'Actions', icon: <FolderPlus className={ICON} />, label: 'Make this scratch chat a project', detail: 'Same folder, same conversation', run: go(() => void s.keepScratch(active.projectId)) });
     actions.push({ id: 'export-logs', group: 'Actions', icon: <FileDown className={ICON} />, label: 'Report a bug or export logs', detail: 'See the logs, or save them as a zip to send', run: go(openLogs) });
     actions.push({ id: 'import', group: 'Actions', icon: <History className={ICON} />, label: 'Bring in earlier sessions', detail: 'From Codex, Cursor, Claude Code, OpenCode, Gemini CLI and your other agents', run: go(() => s.setShowImport(true)) });
-    actions.push({ id: 'share', group: 'Actions', icon: <EyeOff className={ICON} />, label: s.settings.screenShare ? 'Turn off streamer mode' : 'Streamer mode', detail: 'Screen sharing, recording: hides your name, mail, addresses and keys', hint: key('streamer'), run: go(() => void s.saveSettings({ screenShare: !s.settings.screenShare })) });
+    actions.push({ id: 'share', group: 'Actions', icon: <Radio className={ICON} />, label: s.settings.screenShare ? 'Turn off streamer mode' : 'Streamer mode', detail: 'Screen sharing, recording: hides your name, mail, addresses and keys', hint: key('streamer'), run: go(() => void s.saveSettings({ screenShare: !s.settings.screenShare })) });
     actions.push({ id: 'board', group: 'Actions', icon: <Columns3 className={ICON} />, label: 'Board', detail: 'Every thread by state: working, needs you, done, failed', hint: key('board'), run: go(() => s.setShowBoard(true)) });
     {
       const simple = s.settings.experience === 'simple';
       actions.push({ id: 'experience', group: 'Actions', icon: <Compass className={ICON} />, label: simple ? 'Switch to Advanced' : 'Switch to Simple', detail: simple ? 'Every setting and control' : 'The choices most people need, explained', run: go(() => void s.saveSettings({ experience: simple ? 'advanced' : 'simple' })) });
     }
+    actions.push({ id: 'customize', group: 'Actions', icon: <PaletteIcon className={ICON} />, label: 'Customize', detail: 'Profiles, backdrops, colours, layout, home screens, text', run: go(() => s.openSettings('appearance')) });
+    actions.push({ id: 'edit-home', group: 'Actions', icon: <LayoutDashboard className={ICON} />, label: 'Edit home screen', detail: 'Move, size, add and remove widgets', hint: key('editHome'), run: go(() => s.setEditHome(true)) });
+    if (cleanHomes(homes).list.length > 1) actions.push({ id: 'next-home', group: 'Actions', icon: <Home className={ICON} />, label: 'Next home screen', run: go(() => void showHome('next')) });
+    const profiles = profilesOf({ profiles: mine, profileId: using });
+    if (profiles.list.length > 1) actions.push({ id: 'next-profile', group: 'Actions', icon: <UserRound className={ICON} />, label: 'Next profile', hint: key('nextProfile'), run: go(() => void nextProfile()) });
+    const light = useLookNow.getState().light;
+    actions.push({ id: 'mode', group: 'Actions', icon: light ? <Moon className={ICON} /> : <Sun className={ICON} />, label: light ? 'Dark mode' : 'Light mode', detail: 'The whole app, in your own colours', run: go(() => setLook({ mode: light ? 'dark' : 'light' })) });
+    if (profiles.list.length > 1) for (const p of profiles.list) actions.push({ id: `profile:${p.id}`, group: 'Actions', icon: <UserRound className={ICON} />, label: `Profile: ${p.name}`, detail: p.id === profiles.at ? 'In use' : 'Swaps the look, home screens and layout', run: go(() => void wearProfile(p.id)) });
     actions.push({ id: 'tune', group: 'Actions', icon: <Gauge className={ICON} />, label: 'Tune my setup', detail: 'Find the cheapest settings that still work on your model', run: go(() => useApp.setState({ showTune: {} })) });
     actions.push({ id: 'how', group: 'Actions', icon: <Play className={ICON} />, label: 'See how it works', detail: 'Short animations: tuning, and free models taking turns', run: go(() => useApp.setState({ showHow: true })) });
     actions.push({ id: 'activity', group: 'Actions', icon: <Activity className={ICON} />, label: 'Activity and usage', detail: 'What agents did, and what it cost', run: go(() => s.setShowActivity(true)) });
@@ -173,7 +196,7 @@ function Palette() {
     // By name first, then those whose second line has the words ("linked" finds Plugins).
     return [...actions.filter((a) => match(a.label)), ...actions.filter((a) => !match(a.label) && match(a.detail ?? '')), ...threads, ...said];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, hits, editors, s.threads, s.projects, s.activeThreadId, s.showChanges, s.showTerminal, keys, plates]);
+  }, [q, hits, editors, s.threads, s.projects, s.activeThreadId, s.showChanges, s.showTerminal, keys, plates, mine, using, homes]);
 
   useEffect(() => setSel(0), [q]);
   useEffect(() => {

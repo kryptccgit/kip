@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Attachment, OutgoingAttachment } from '../shared/types';
+import * as backdrops from './backdrops';
+import { SCHEME as WIDGETS } from './widgets';
 
 // Files sent with a message. Images are copied into the app's data folder so the
 // transcript can still show them later; other files stay where they are and the
 // agent reads them from their path. The window sees the copies through the
-// krypt-att: scheme, which serves nothing outside that folder.
+// krypt-att: scheme, which serves nothing outside that folder and, under the host
+// `backdrops`, the pictures and videos backdrops.ts keeps.
 
 const SCHEME = 'krypt-att';
 /** The Messages API takes these image types, up to 5 MB each, counted on the base64 text (about 3.75 MB of file). */
@@ -36,12 +39,14 @@ const dirOf = (tid: string): string => path.join(root(), tid.replace(/[^\w-]/g, 
 
 /** Call before the app is ready. */
 export function registerScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+  // `stream`: a <video> plays while it loads, and asks for the parts it needs.
+  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, { scheme: WIDGETS, privileges: { standard: true, secure: true } }]);
 }
 
 export function handleScheme(): void {
   protocol.handle(SCHEME, (req) => {
     const u = new URL(req.url);
+    if (u.host === 'backdrops') return backdrops.serve(req);
     const file = path.resolve(root(), decodeURIComponent(u.pathname).replace(/^\/+/, ''));
     if (!file.startsWith(root() + path.sep) || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).href);

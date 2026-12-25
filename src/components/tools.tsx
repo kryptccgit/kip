@@ -18,6 +18,7 @@ import {
   ToggleLeft,
 } from 'lucide-react';
 import { fileRef } from '@shared/filelink';
+import { readable } from '@shared/shell';
 import { FileName } from '../lib/fileLinks';
 import { plainFields, useSimple, words } from '../lib/simple';
 
@@ -68,7 +69,7 @@ export function toolLook(name: string, input: Record<string, unknown>): ToolLook
   switch (name) {
     case 'Bash':
     case 'PowerShell':
-      return { icon: <SquareTerminal className={I} />, verb: 'Run', detail: str(input.command), mono: true };
+      return { icon: <SquareTerminal className={I} />, verb: 'Run', detail: readable(input.command), mono: true };
     case 'Read':
       return fileLook(<FileText className={I} />, 'Read', input.file_path);
     case 'Write':
@@ -123,6 +124,7 @@ export function lookFor(name: string, input: Record<string, unknown>, title?: st
   const at = stepsIn(input);
   if (at) return { icon: <MonitorUp className={I} />, verb: 'On your computer', detail: at.map(tell).join('; ') };
   const desk = /^(?:mcp__desktop__|desktop(?:: |\/|\.|_))([a-z]+)$/.exec(name.startsWith('mcp__') ? name : title ?? '');
+  if (desk?.[1] === 'handover') return { icon: <MonitorUp className={I} />, verb: 'Use your computer', detail: '' };
   if (desk) {
     const a = (input.arguments ?? input) as Record<string, unknown>;
     const about = [a.window, a.app, a.text, a.keys].find((x) => typeof x === 'string' && x && !/^\d+$/.test(x));

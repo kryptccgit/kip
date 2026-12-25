@@ -98,7 +98,7 @@ export function Center() {
   return (
     // The see-through part around the box is still this window: a click there puts it away, like a click outside.
     <div className="flex h-full w-full select-none items-start justify-center p-3" onMouseDown={(e) => e.target === e.currentTarget && void window.krypt.center.close()}>
-      <div data-center className="animate-pop-in flex max-h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/10 bg-black text-white shadow-[0_24px_60px_-18px_rgba(0,0,0,0.95)]">
+      <div data-center className="animate-pop-in flex max-h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/10 bg-black text-white shadow-[0_24px_60px_-18px_rgb(0_0_0/calc(0.95*var(--k-shade,1)))]">
         <div className="flex h-[54px] shrink-0 items-center gap-3 border-b border-white/[0.07] px-4">
           <Search className="h-4 w-4 shrink-0 text-white/40" />
           <input

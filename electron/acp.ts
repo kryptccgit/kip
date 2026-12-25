@@ -19,7 +19,7 @@ import type {
   ToolCallContent,
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
-import { commandOver, modeRank, pairMode, savedMode } from '../shared/agentmodes';
+import { asksLine, commandOver, modeName, modeRank, pairMode, savedMode } from '../shared/agentmodes';
 import { REPEATED, agentError, appToolOf, callSign, fileTitle } from '../shared/apptools';
 import { KIP, MODES, type AgentState, type ApprovalRule, type Attachment, type Decision, type Item, type PermissionMode, type ProviderConfig, type ThreadMeta } from '../shared/types';
 import { QUOTA_RE } from '../shared/outage';
@@ -48,6 +48,7 @@ import * as wipeguard from './wipeguard';
 import { testEnv } from './testenv';
 import * as connectors from './connectors';
 import * as freerotate from './freerotate';
+import * as clash from './clash';
 import * as guard from './guard';
 import * as secretguard from './secretguard';
 import * as memory from './memory';
@@ -55,8 +56,9 @@ import * as oauth from './oauth';
 import * as overview from './overview';
 import * as usage from './usage';
 import * as providers from './providers';
+import * as agentmodels from './agentmodels';
 import * as agentpaths from './agentpaths';
-import { onPath } from './agentpaths';
+import { onPath, tooOld } from './agentpaths';
 import * as agentprogram from './agentprogram';
 import type { AcpServer } from './mcphost';
 import * as projectfile from './projectfile';
@@ -109,6 +111,8 @@ class AcpSession {
   starting = false;
   /** Messages waiting for the start to finish: the thread counts as running. */
   waiting = 0;
+  /** Opened while the person types, for a message that has not come (runner.ahead): how long it waits, and what its start had to say, held until then. */
+  ahead: { ms: number; said: Array<() => void> } | null = null;
   /** Closed by the person or the app (Stop, a deleted thread, another agent), not by a crash. */
   byPerson = false;
   /** Interrupted to take a new message at once (a steer): the turn that follows is the one that reports. */
@@ -226,8 +230,20 @@ const idleMs = (): number => {
 
 function armIdle(s: AcpSession): void {
   if (s.idleTimer) clearTimeout(s.idleTimer);
-  s.idleTimer = setTimeout(() => closeSession(s), idleMs());
+  s.idleTimer = setTimeout(() => closeSession(s), s.ahead?.ms ?? idleMs());
   s.idleTimer.unref?.();
+}
+/** A line in the thread about the start: kept back while no message has come for it. */
+function say(s: AcpSession, level: 'info' | 'warn' | 'error', text: string): void {
+  const go = (): void => void bus.notice(s.threadId, level, text);
+  if (s.ahead) s.ahead.said.push(go);
+  else go();
+}
+/** A message takes over what was opened ahead of it. */
+function taken(s: AcpSession): void {
+  const said = s.ahead?.said ?? [];
+  s.ahead = null;
+  for (const go of said) go();
 }
 
 /**
@@ -349,6 +365,18 @@ function ruleFor(tool: Extract<Item, { kind: 'tool' }>, projectId?: string): App
   return hits.find((r) => r.action === 'deny') ?? hits.find((r) => r.action === 'ask') ?? hits[0];
 }
 
+/**
+ * Kilo on Windows waits, before each request to its model, for a git it starts, and that git waits for a line on the
+ * pipe the two share with us (its issue 10768, fix 15374 still open on 2026-12-23; seen with 7.8.32 and 7.11.2: no
+ * answer in 75 s, 2 s with this). An empty line twice a second while a turn runs lets it go. ACP readers skip those.
+ */
+function nudged<T>(child: ChildProcess | undefined | null, prov: ProviderConfig | undefined, p: Promise<T>): Promise<T> {
+  const pipe = child?.stdin;
+  if (process.platform !== 'win32' || !pipe || !prov || !agentpaths.isKilo(prov)) return p;
+  const t = setInterval(() => pipe.writable && pipe.write('\n'), 500);
+  return p.finally(() => clearInterval(t));
+}
+
 /** Windows runs npx and friends through cmd: quote what cmd would split. */
 /**
  * The program to run for an agent.
@@ -358,7 +386,7 @@ function programOf(prov: ProviderConfig): string {
   const own = prov.command === 'npx' ? agentprogram.ownNode()?.npx : agentprogram.program(prov.id, prov.command);
   if (own) return own;
   // A program its installer keeps off PATH (agentpaths.ts), for the preset's own command only.
-  if ((prov.id === 'kryptcode' && prov.command === 'krypt') || (prov.id === 'antigravity' && prov.command === 'agy') || (prov.id === 'opencode' && prov.command === 'opencode' && !onPath('opencode'))) {
+  if ((prov.id === 'kryptcode' && prov.command === 'krypt') || (prov.id === 'antigravity' && prov.command === 'agy') || ((prov.id === 'opencode' || prov.id === 'kilo') && prov.command === prov.id && !onPath(prov.id))) {
     const exe = agentpaths.installed(prov.id);
     if (exe) return exe;
   }
@@ -418,7 +446,8 @@ function launchOf(prov: ProviderConfig): string[] {
 }
 
 /** A program the app can fetch itself, with no copy of it here: say where the button is, not only that nothing answered. */
-function missingHint(prov: ProviderConfig, where: string): string {
+function missingHint(prov: ProviderConfig, where: string, said = ''): string {
+  if (tooOld(prov.id, prov.command, said)) return `\nThis computer has an older Antigravity CLI. Kip Agent needs 1.5.0 or newer (November 2026). Google's installer skips a computer that already has one, so delete the old file first${agentpaths.installed(prov.id) ? ` (${agentpaths.installed(prov.id)})` : ''}, then install it again from antigravity.google/docs/install and send your message again.`;
   const own = agentprogram.state(agentprogram.needs(prov.id, prov.command));
   if (!own.offered || own.installed) return '';
   if (prov.command === 'npx') return own.missing ? `\n${prov.name} needs Node.js, which is not on this computer. Press Get Node.js ${where}: Kip Agent keeps its own copy.` : '';
@@ -474,7 +503,7 @@ function flatOptions(opts: SessionConfigOption[] | null | undefined): AgentState
 function applySessionState(tid: string, modes: SessionModeState | null | undefined, opts: SessionConfigOption[] | null | undefined, agentName?: string): void {
   updateAgent(tid, {
     ...(agentName ? { agentName } : {}),
-    modes: (modes?.availableModes ?? []).map((m) => ({ id: m.id, name: m.name, description: m.description ?? undefined })),
+    modes: (modes?.availableModes ?? []).map((m) => ({ id: m.id, name: modeName(m), description: m.description ?? undefined })),
     mode: modes?.currentModeId,
     options: flatOptions(opts),
   });
@@ -824,6 +853,12 @@ export async function confirm(tid: string, toolName: string, input: Record<strin
 const filesOf = (tool: Extract<Item, { kind: 'tool' }>): string[] =>
   [...(tool.diffs ?? []).map((d) => d.path), ...['file_path', 'path', 'abs_path'].map((k) => tool.input[k])].filter((x): x is string => typeof x === 'string' && !!x);
 
+let onClash: ((tid: string, why: string) => Promise<void> | void) | undefined;
+/** An edit was held because another AI is in the file: hand the agent the reason. */
+export function onHeld(fn: typeof onClash): void {
+  onClash = fn;
+}
+
 let permSeq = 0;
 /** What a held automation run may do, for a call an agent asks about: `automations.gate` by the names Claude Code's tools have. */
 function runGate(tid: string, tool: Extract<Item, { kind: 'tool' }>, kip: boolean): { deny?: string; why?: 'test' | 'grants' } {
@@ -908,6 +943,15 @@ async function onPermission(s: AcpSession, req: RequestPermissionRequest, signal
   if (run?.deny && reject) {
     if (run.why === 'grants') activity.blocked(tid, toolName, tool.kind === 'tool' ? overview.toolLine(tool) : toolName, 'not granted to this automation');
     return { outcome: { outcome: 'selected', optionId: reject.id } };
+  }
+  // Another AI changed this file, or is changing it. A refusal over ACP carries no words, so they go as a message at once,
+  // in place of an agent that takes the no for the person's. Not in an automation run, which counts its turns.
+  if (reject && !run && tool.kind === 'tool' && ['edit', 'delete', 'move'].includes(tool.toolKind ?? '')) {
+    const why = await clash.beforeDiffs(tid, filesOf(tool), tool.diffs ?? []);
+    if (why) {
+      setTimeout(() => void onClash?.(tid, why), 0);
+      return { outcome: { outcome: 'selected', optionId: reject.id } };
+    }
   }
   const go = options.find((o) => o.kind === 'allow_once');
   if (run && !run.deny && go) return { outcome: { outcome: 'selected', optionId: go.id } };
@@ -1181,7 +1225,7 @@ async function start(s: AcpSession): Promise<void> {
     if (s.closed) return;
     const tail = s.stderr.slice(-6).join('\n');
     s.died = `${prov.name} exited${code != null ? ` (code ${code})` : ''}.`;
-    bus.notice(tid, 'error', `${s.died}${tail ? `\n${tail}` : ''}${missingHint(prov, 'in Settings, Agent programs')}`);
+    say(s, 'error', `${s.died}${tail ? `\n${tail}` : ''}${missingHint(prov, 'in Settings, Agent programs', tail)}`);
     closeSession(s);
   });
   /** A step of the start: gives up after two minutes (`ms`), when the process fails, or when the session is closed (Stop). */
@@ -1218,7 +1262,7 @@ async function start(s: AcpSession): Promise<void> {
     reopenAll(tid);
   }
   const { servers, skipped } = connectors.forAcp(s.caps.mcpCapabilities, tid);
-  if (skipped.length) bus.notice(tid, 'warn', `${prov.name} can't use these connectors: ${skipped.join(', ')}.`);
+  if (skipped.length) say(s, 'warn', `${prov.name} can't use these connectors: ${skipped.join(', ')}.`);
 
   // Kip is his tools: without them he could only talk about threads.
   if (isKip(meta)) {
@@ -1231,6 +1275,8 @@ async function start(s: AcpSession): Promise<void> {
   // What the person picked last, to put back. Read at the moment the session answers (applySessionState then writes the
   // agent's own state over it): a stricter mode picked while it was still opening counts.
   let want = meta.agent;
+  // Its first message is still to go: it may take a line about the mode along.
+  let opens = false;
   // A model picked in the model menu before this session (a new thread's start, an automation's, a template's).
   const wantModel = meta.model;
   for (let attempt = 0; ; attempt++) {
@@ -1257,7 +1303,8 @@ async function start(s: AcpSession): Promise<void> {
       } else {
         // A session started ahead of the first message held nothing: no word about it. What it was still to be told stays.
         if (meta.sessionId && !unused(store.items(tid))) {
-          bus.notice(tid, 'info', `${prov.name} can't reopen its old sessions, so this is a new one. It gets the conversation so far as text.`);
+          if (s.ahead) throw new Error('It can not take its old session up again.');
+          say(s, 'info', `${prov.name} can't reopen its old sessions, so this is a new one. It gets the conversation so far as text.`);
           store.updateThread(tid, { carry: store.thread(tid)?.carry ?? { how: 'lost', from: prov.name } });
         }
         const r = await step(conn.agent.request('session/new', { cwd, mcpServers: servers }));
@@ -1266,6 +1313,7 @@ async function start(s: AcpSession): Promise<void> {
         store.updateThread(tid, { memBlock: memory.promptFacts(), memTold: undefined });
         s.preamble = preambleOf(tid);
         if (s.preamble) preambleDue.add(tid);
+        opens = true;
         // A new session counts its cost from zero.
         s.lastCost = 0;
         const m = store.updateThread(tid, { sessionId: r.sessionId, seen: { cost: 0, models: store.thread(tid)?.seen?.models ?? {} } });
@@ -1275,6 +1323,8 @@ async function start(s: AcpSession): Promise<void> {
       }
       break;
     } catch (e) {
+      // A sign-in card, or a conversation it no longer has: the message opens it again and deals with that.
+      if (s.ahead) throw e;
       if (errCode(e) === AUTH_REQUIRED && attempt < 4 && !s.closed && (await signIn(s, agentName, attempt > 0))) {
         if (rekeyed(s)) throw new Rekeyed();
         continue;
@@ -1285,7 +1335,7 @@ async function start(s: AcpSession): Promise<void> {
         bus.log('warn', `resume failed, starting fresh: ${(e as Error).message}`);
         // As above: one that was only started ahead held nothing.
         const lost = !unused(store.items(tid));
-        if (lost) bus.notice(tid, 'warn', `${agentName} no longer has this thread's session. Starting a new one, which gets the conversation so far as text.`);
+        if (lost) say(s, 'warn', `${agentName} no longer has this thread's session. Starting a new one, which gets the conversation so far as text.`);
         store.updateThread(tid, { sessionId: undefined, ...(lost ? { carry: store.thread(tid)?.carry ?? { how: 'lost' as const, from: agentName } } : {}) });
         meta.sessionId = undefined;
         continue;
@@ -1301,12 +1351,20 @@ async function start(s: AcpSession): Promise<void> {
   // A side chat and a reviewer: a mode that asks first is as good as read-only, since what it asks to change is refused (onPermission).
   const set = now?.agent?.modes.find((m) => m.id === mode.id);
   if (now?.side || now?.reviewOf) {
-    if (!set || modeRank(set) > 1) bus.notice(tid, 'warn', `${agentName} has no read-only mode. It was told to change nothing, and what it asks to change is refused.`);
-  } else if (mode.over) bus.notice(tid, 'warn', `${agentName} has no mode as strict as ${MODES.find((m) => m.id === now?.mode)?.label ?? now?.mode}, which this thread is held to. Using its strictest: ${mode.over}.`);
-  if (mode.id && mode.id !== now?.agent?.mode) {
+    if (!set || modeRank(set) > 1) say(s, 'warn', `${agentName} has no read-only mode. It was told to change nothing, and what it asks to change is refused.`);
+  } else if (mode.over) say(s, 'warn', `${agentName} has no mode as strict as ${MODES.find((m) => m.id === now?.mode)?.label ?? now?.mode}, which this thread is held to. Using its strictest: ${mode.over}.`);
+  // Sent also when the agent says it is in it already: Codex names a new session read-only, yet lets a reviewer of its own
+  // say yes in the person's place until the mode is set.
+  if (mode.id) {
+    const other = mode.id !== now?.agent?.mode;
     await step(setMode(tid, mode.id)).catch((e) => {
-      if (now && capOf(now) != null) bus.notice(tid, 'warn', `Could not switch ${agentName} to a stricter mode: ${(e as Error).message}`);
+      if (other && now && capOf(now) != null) say(s, 'warn', `Could not switch ${agentName} to a stricter mode: ${(e as Error).message}`);
     });
+  }
+  const asks = now && !isKip(now) && !now.side && !now.reviewOf && (opens || preambleDue.has(tid)) ? asksLine(set) : null;
+  if (asks) {
+    s.preamble = [s.preamble, asks].filter(Boolean).join('\n\n');
+    preambleDue.add(tid);
   }
   for (const o of want?.options ?? []) {
     // The mode again, under another name (pairMode): put back above, within the cap. The saved copy here could be a looser one.
@@ -1315,10 +1373,9 @@ async function start(s: AcpSession): Promise<void> {
     if (cur && cur.value !== o.value && cur.choices.some((c) => c.value === o.value)) await step(setOption(tid, o.id, o.value)).catch(() => undefined);
   }
   // The menu's pick wins over the agent's own default and over what the session had before.
-  if (wantModel) {
-    const cur = modelOption(store.thread(tid)?.agent);
-    if (cur && cur.value !== wantModel && cur.choices.some((c) => c.value === wantModel)) await step(setOption(tid, cur.id, wantModel)).catch(() => undefined);
-  }
+  const cur = modelOption(store.thread(tid)?.agent);
+  const first = wantModel || (want?.options?.length ? '' : agentmodels.startOn(prov, cur?.value, cur?.choices.map((c) => c.value) ?? []));
+  if (first && cur && cur.value !== first && cur.choices.some((c) => c.value === first)) await step(setOption(tid, cur.id, first)).catch(() => undefined);
 }
 
 /** A reopened session: the cost it reports first is where it stood, unless we saw it before. */
@@ -1334,10 +1391,14 @@ function sessionGone(e: unknown): boolean {
 }
 
 /** The thread's session, starting it if there is none. */
-function opening(tid: string): AcpSession {
+function opening(tid: string, aheadMs = 0): AcpSession {
   const cur = sessions.get(tid);
-  if (cur && !cur.closed) return cur;
+  if (cur && !cur.closed) {
+    if (!aheadMs) taken(cur);
+    return cur;
+  }
   const s = new AcpSession(tid);
+  if (aheadMs) s.ahead = { ms: aheadMs, said: [] };
   sessions.set(tid, s);
   s.starting = true;
   s.ready = start(s).then(
@@ -1354,7 +1415,8 @@ function opening(tid: string): AcpSession {
         throw e;
       }
       // A crash already said so; Stop and a closed thread need nothing.
-      if (!s.closed && !s.interrupted) bus.item(tid, { kind: 'notice', id: store.id(), level: 'error', text: (e as Error)?.message || String(e), ...(e instanceof NotAllowed ? { projectRuns: true as const } : {}) });
+      if (s.ahead) bus.log('info', `ahead ${tid}: ${(e as Error)?.message || String(e)}`);
+      else if (!s.closed && !s.interrupted) bus.item(tid, { kind: 'notice', id: store.id(), level: 'error', text: (e as Error)?.message || String(e), ...(e instanceof NotAllowed ? { projectRuns: true as const } : {}) });
       closeSession(s);
       throw e;
     },
@@ -1504,14 +1566,17 @@ function promptOf(s: AcpSession, text: string, files: Attachment[]): ContentBloc
 /**
  * Out of quota: the runner moves the thread to a backup (failover) and answers true, so no failed result is shown;
  * false leaves the failed result as it is. Set by runner.ts (it imports this module, not the other way round).
+ * It may take a moment (the agent's own limits are read for the reset time); `stopped`: the person pressed Stop
+ * meanwhile, so it does nothing.
  */
-let quotaHandler: ((tid: string, error: string) => boolean) | null = null;
+type QuotaHandler = (tid: string, error: string, stopped: () => boolean) => Promise<boolean> | boolean;
+let quotaHandler: QuotaHandler | null = null;
 /** May a turn the agent is retrying on a rate limit be cut and moved on? (runner.ts: free rotation has somewhere to go.) */
 let retryHandler: ((tid: string, error: string) => boolean) | null = null;
 export function onRetry(fn: (tid: string, error: string) => boolean): void {
   retryHandler = fn;
 }
-export function onQuota(fn: (tid: string, error: string) => boolean): void {
+export function onQuota(fn: QuotaHandler): void {
   quotaHandler = fn;
 }
 
@@ -1544,7 +1609,7 @@ async function runTurn(s: AcpSession, prompt: ContentBlock[]): Promise<void> {
     const fake = testEnv('KRYPT_QUOTA_AGENT');
     if (fake && fake === store.thread(tid)?.provider) throw new Error("You've hit your usage limit (KRYPT_QUOTA_AGENT test).");
     const say = () => {
-      const p = s.agent!.request('session/prompt', { sessionId: s.sessionId!, prompt });
+      const p = nudged(s.child, store.provider(store.thread(tid)?.provider ?? ''), s.agent!.request('session/prompt', { sessionId: s.sessionId!, prompt }));
       // Closed by the app: nothing more to hear.
       return p.catch((e: unknown) => (s.closed ? Promise.reject(e) : heardOut(s.child, p)));
     };
@@ -1588,12 +1653,14 @@ async function runTurn(s: AcpSession, prompt: ContentBlock[]): Promise<void> {
     const spent = spend();
     // Stop, or the person closed the thread: no failure. A crash or a refused prompt is one, for automations and team leads too.
     if (!s.interrupted && !s.byPerson) {
-      failed = true;
       const error = s.died ?? s.limitCut ?? secretguard.scrubText(agentError(e)).text;
+      const stopped = (): boolean => s.interrupted || s.byPerson;
       // Out of quota with a backup to go to: failover's notice says what happened.
-      if (!s.died && quotaHandler?.(tid, error)) {
+      const moved = !s.died && !!(await quotaHandler?.(tid, error, stopped));
+      failed = !stopped();
+      if (moved) {
         s.queue = [];
-      } else {
+      } else if (failed) {
         if (!s.died) bus.notice(tid, 'error', error);
         bus.item(tid, { kind: 'result', id: store.id(), ok: false, costUsd: spent, provider: store.thread(tid)?.provider, durationMs: Date.now() - s.turnStart, turns: 1, error });
       }
@@ -1678,6 +1745,23 @@ export function warm(tid: string): void {
   opening(tid); // a failed start posts its own notice
 }
 
+/** Start it while the person types, when its session is closed (runner.ahead decides whether). It waits `ms` for the message. */
+export function ahead(tid: string, ms: number): void {
+  const s = sessions.get(tid);
+  if (!s) {
+    const prov = store.provider(store.thread(tid)?.provider ?? '');
+    // Nothing is downloaded for a message that may not come.
+    if (prov?.kind === 'acp' && npxCached(launchOf(prov))) opening(tid, ms);
+  } else if (s.ahead && !s.starting) armIdle(s);
+}
+/** Closed again unless a message has taken it over. */
+export function dropAhead(tid: string): boolean {
+  const s = sessions.get(tid);
+  if (!s?.ahead || s.running || s.waiting > 0) return false;
+  closeSession(s);
+  return true;
+}
+
 export async function interrupt(tid: string, steer = false): Promise<void> {
   const s = sessions.get(tid);
   if (!s) return;
@@ -1703,7 +1787,8 @@ export async function interrupt(tid: string, steer = false): Promise<void> {
     bus.log('warn', `cancel failed, closing: ${(e as Error).message}`);
     close(tid);
   }
-  bus.notice(tid, 'info', 'Stopped.');
+  // A new message takes the turn's place at once: nothing was stopped as far as the person sees.
+  if (!steer) bus.notice(tid, 'info', 'Stopped.');
   // Not awaited: whoever pressed Stop has their answer. A steer goes on with a new message, so its commands are left be.
   void (steer ? endOrClose(s) : afterStop(s));
 }
@@ -1712,6 +1797,14 @@ export function decide(tid: string, itemId: string, d: Decision): boolean {
   const fn = sessions.get(tid)?.pending.get(itemId);
   fn?.(d);
   return !!fn;
+}
+
+/** The mode a thread really works in, for whoever may be no freer than it. */
+export function modeNow(meta: ThreadMeta): PermissionMode {
+  const st = meta.agent;
+  const cur = st?.modes.find((m) => m.id === savedMode(st));
+  // Only ever stricter: the thread does not say who picked a freer one.
+  return cur ? RANK[Math.min(Math.max(0, RANK.indexOf(meta.mode)), modeRank(cur))] : meta.mode;
 }
 
 // With a session open, the change is kept only once the agent took it: a refused one must not leave a stricter mode
@@ -1846,7 +1939,7 @@ export async function once(prov: ProviderConfig, model: string | undefined, syst
   };
   const fail = Promise.race([
     new Promise<never>((_, rej) => child.once('error', (e) => rej(spawnFailed(prov, e)))),
-    new Promise<never>((_, rej) => child.once('exit', (code) => rej(new Error(`${prov.name} exited (code ${code}). ${errLines.slice(-3).join(' ')}${missingHint(prov, 'in Settings, Agent programs')}`)))),
+    new Promise<never>((_, rej) => child.once('exit', (code) => rej(new Error(`${prov.name} exited (code ${code}). ${errLines.slice(-3).join(' ')}${missingHint(prov, 'in Settings, Agent programs', errLines.join('\n'))}`)))),
     new Promise<never>((_, rej) => (giveUp = rej)),
   ]);
   fail.catch(() => undefined);
@@ -1863,13 +1956,15 @@ export async function once(prov: ProviderConfig, model: string | undefined, syst
     });
     const sessionId = sn.sessionId;
     const strict = [...(sn.modes?.availableModes ?? [])].sort((a, b) => modeRank({ id: a.id, name: a.name, description: a.description ?? undefined }) - modeRank({ id: b.id, name: b.name, description: b.description ?? undefined }))[0];
-    if (strict && strict.id !== sn.modes?.currentModeId) await step(conn.agent.request('session/set_mode', { sessionId, modeId: strict.id })).catch(() => undefined);
+    // Also when it says it is in it already, as in start().
+    if (strict) await step(conn.agent.request('session/set_mode', { sessionId, modeId: strict.id })).catch(() => undefined);
     const mo = modelOption({ modes: [], options: flatOptions(sn.configOptions) });
-    if (model && mo && mo.value !== model && mo.choices.some((c) => c.value === model)) await step(conn.agent.request('session/set_config_option', { sessionId, configId: mo.id, value: model })).catch(() => undefined);
-    const r = await step(conn.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${system}\n\nEverything you need is below. Answer at once: use no tools, run no commands, read no files.\n\n${prompt}` }] }));
+    const pick = model || agentmodels.startOn(prov, mo?.value, mo?.choices.map((c) => c.value) ?? []);
+    if (pick && mo && mo.value !== pick && mo.choices.some((c) => c.value === pick)) await step(conn.agent.request('session/set_config_option', { sessionId, configId: mo.id, value: pick })).catch(() => undefined);
+    const r = await step(nudged(child, prov, conn.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${system}\n\nEverything you need is below. Answer at once: use no tools, run no commands, read no files.\n\n${prompt}` }] })));
     const t = turnTokens(r);
     const meta = tid ? store.thread(tid) : undefined;
-    if (meta && (t || cost)) usage.record({ tid: meta.id, project: meta.projectId, provider: prov.id, model: model || mo?.value || prov.name, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...t, cost, aside: true });
+    if (meta && (t || cost)) usage.record({ tid: meta.id, project: meta.projectId, provider: prov.id, model: pick || mo?.value || prov.name, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...t, cost, aside: true });
     if (init.agentCapabilities?.sessionCapabilities?.delete) await Promise.race([conn.agent.request('session/delete', { sessionId }), new Promise((res) => setTimeout(res, 3000))]).catch(() => undefined);
     const text = out.trim().replace(/^```\w*\n?|\n?```$/g, '').trim();
     if (!text) throw new Error(`${prov.name} sent no answer.`);

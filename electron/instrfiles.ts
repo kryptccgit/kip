@@ -57,7 +57,7 @@ function sections(text: string): Array<{ title: string; tokens: number }> {
 }
 
 /** Files a file pulls in with @path lines (Claude Code's imports), outside code blocks. */
-function imports(text: string, dir: string): string[] {
+export function imports(text: string, dir: string): string[] {
   const out: string[] = [];
   let code = false;
   for (const line of text.split(/\r?\n/)) {

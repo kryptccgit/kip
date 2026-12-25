@@ -366,19 +366,45 @@ export function planRows(id: string, who: string, answer: unknown, now: number):
   }
   return rows;
 }
-/** OpenCode answers the same command (2.6.7, 2026-12-22): its Go plan's allowance, or data null without that plan. */
+/** Its own service would not say (401): the card gives that as the reason. Any other failure is null. */
+export function refusedRow(id: string, who: string, answer: string, now: number): LimitInfo | null {
+  if (!/\b401\b/.test(answer)) return null;
+  return { status: 'allowed', type: `agent:${id}:refused`, name: `${who} plan`, value: 'Not shared', why: `${who}'s service would not say how much of a plan is left (401). If you have a plan with it, sign in again in ${who}.`, at: now };
+}
+/** Tokens in one answer of `stats --json`, or null for another shape. */
+export function statTokens(answer: string): number | null {
+  try {
+    const t = obj(obj(JSON.parse(answer)).tokens);
+    const c = obj(t.cache);
+    const all = [t.input, t.output, t.reasoning, c.read, c.write].map(num);
+    return num(t.input) == null ? null : all.reduce<number>((a, b) => a + (b ?? 0), 0);
+  } catch {
+    return null;
+  }
+}
+/**
+ * OpenCode answers the same command (2.6.7, 2026-12-22): its Go plan's allowance, or data null without that plan. Both
+ * also count their own tokens, outside this app too: `stats --standalone --days <n> --json`, where 0 is today (seen
+ * 2026-12-23 with 1.3.2 and 2.6.7).
+ */
 const asksItself = (id: 'kryptcode' | 'opencode', name: string, command: string): Source => ({
   id,
   name,
   every: ASK_EVERY,
-  what: `Runs ${name}’s own program for a moment and asks it how much of your plan is used, at most every ten minutes while the window is showing. Its sign-in stays with it. No prompt is sent.`,
+  what: `Runs ${name}’s own program for a moment and asks it how much of your plan is used and how many tokens it has counted, at most every ten minutes while the window is showing, and once more when it says you are out. Its sign-in stays with it. No prompt is sent.`,
   async read(now) {
     const exe = agentprogram.program(id, command) ?? agentpaths.installed(id) ?? agentpaths.onPath(command);
     if (!exe) return [];
-    const text = await new Promise<string>((resolve, reject) =>
-      execFile(exe, ['api', '--standalone', 'GET', '/api/experimental/usage/limits'], { cwd: os.homedir(), windowsHide: true, timeout: 20_000, maxBuffer: 1_000_000 }, (err, out) => (err ? reject(err) : resolve(out))),
-    );
-    return planRows(id, name, JSON.parse(text), now);
+    const run = (args: string[]): Promise<{ ok: boolean; out: string; all: string }> =>
+      new Promise((resolve) => execFile(exe, args, { cwd: os.homedir(), windowsHide: true, timeout: 20_000, maxBuffer: 4_000_000 }, (err, out, bad) => resolve({ ok: !err, out, all: `${out}\n${bad}` })));
+    const [plan, ...counts] = await Promise.all([run(['api', '--standalone', 'GET', '/api/experimental/usage/limits']), ...[30, 7, 0].map((d) => run(['stats', '--standalone', '--days', String(d), '--json']))]);
+    const refused = plan.ok ? null : refusedRow(id, name, plan.all, now);
+    const [month, week, today] = counts.map((c) => (c.ok ? statTokens(c.out) : null));
+    // Neither was answered: what was shown stands (refresh keeps it).
+    if (!plan.ok && !refused && month == null) throw new Error('no answer');
+    const rows = plan.ok ? planRows(id, name, JSON.parse(plan.out), now) : refused ? [refused] : [];
+    if (month != null) rows.push({ status: 'allowed', type: `agent:${id}:own`, name, used: { month, week: week ?? 0, hours: 0, today: today ?? 0 }, at: now });
+    return rows;
   },
 });
 
@@ -407,6 +433,44 @@ let switched = 0;
 let readingAs = { pressed: false, switched: 0 };
 /** The rows as last read, without those whose window has reset since. */
 export const rows = (now = Date.now()): LimitInfo[] => cache.filter((r) => !r.resetsAt || r.resetsAt > now);
+/** A reading is as old as the last turn, so a window that was nearly full then may be the one that refused now. */
+const FULL = 0.95;
+/** When this AI's own limits say its full window resets: the last one, when several are full. Null: not known. */
+export function resetOf(pid: string, now = Date.now(), from = rows(now)): number | null {
+  // A tool allowance (Z.ai), a token count and a "would not say" are no limit on turns.
+  const full = from.filter((r) => of(pid)(r) && !/:(tools|own|refused)$/.test(r.type ?? '') && r.resetsAt && r.resetsAt > now && (r.status === 'rejected' || (r.utilization ?? 0) >= FULL));
+  return full.length ? Math.max(...full.map((r) => r.resetsAt!)) : null;
+}
+/** One read for all the threads one AI refuses at the same moment. */
+const soon = new Map<string, Promise<void>>();
+/** The same after a fresh read of that one source, for a turn that was just refused. Codex writes its line as the turn ends, so an empty answer is read once more. */
+export async function resetSoon(pid: string, maxMs = 2500): Promise<number | null> {
+  const s = SOURCES.find((x) => x.id === pid);
+  if (!s || !on(pid)) return null;
+  const read = async (): Promise<void> => {
+    const got = await s.read(Date.now());
+    readAt.set(pid, Date.now());
+    if (on(pid)) cache = SOURCES.flatMap((x) => (x === s ? got : cache.filter(of(x.id))));
+  };
+  const look = async (): Promise<void> => {
+    await read();
+    // A service is not asked twice in a row.
+    if (s.every || resetOf(pid) != null) return;
+    await new Promise((r) => setTimeout(r, 1000));
+    await read();
+  };
+  let going = soon.get(pid);
+  if (!going) {
+    going = look()
+      .catch(() => undefined)
+      .finally(() => soon.delete(pid));
+    soon.set(pid, going);
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([going, new Promise((r) => (timer = setTimeout(r, maxMs)))]);
+  clearTimeout(timer);
+  return resetOf(pid);
+}
 /** Read every source that is on and due (all of them when the person pressed). Resolves to whether anything shown changed. */
 export function refresh(pressed = false): Promise<boolean> {
   // A read already going is shared only when it asks what this call would: a press, or a source switched since it
@@ -432,7 +496,7 @@ export function refresh(pressed = false): Promise<boolean> {
         next.push(...kept);
       }
     }
-    const key = (l: LimitInfo[]): string => l.map((r) => `${r.type}|${r.status}|${r.utilization}|${r.value}|${r.resetsAt}|${r.at}`).join(';');
+    const key = (l: LimitInfo[]): string => l.map((r) => `${r.type}|${r.status}|${r.utilization}|${r.value}|${r.used?.month}|${r.resetsAt}|${r.at}`).join(';');
     // A source switched off while this read was going keeps none of its rows.
     const shown = next.filter((r) => SOURCES.some((s) => on(s.id) && of(s.id)(r)));
     const changed = key(shown) !== key(cache);

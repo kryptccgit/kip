@@ -11,9 +11,9 @@
 // A test key (kpsk_test_) moves no money and reaches nobody, so its changes follow the thread's mode. With a live
 // key (kpsk_live_), settings.kryptPayChanges decides: 'none' refuses every change, 'ask' (unless changed) asks
 // before every change whatever the thread's mode, 'mode' asks only before what cannot be undone or reaches a buyer
-// (ALWAYS) and leaves the rest to the thread's mode. The ask is made in runner.ts's PreToolUse hook (`gate`), and
+// (ALWAYS) and leaves the rest to the thread's mode, 'full' leaves everything to it. The ask is made in runner.ts's PreToolUse hook (`gate`), and
 // the tool runs a live change only after that hook recorded the approval (`approved`, `takeApproval`), so a call
-// that came some other way is refused. An ACP agent asks permission its own way, so it gets no live change at all.
+// that came some other way is refused. An ACP agent asks permission its own way, so it gets no live change except on 'full'.
 // KRYPT_PAY_URL (development builds) points the API and the guide at a stand-in. No real key has been tried.
 import crypto from 'node:crypto';
 import { app } from 'electron';
@@ -36,7 +36,7 @@ const origin = (): string => (testEnv('KRYPT_PAY_URL') || 'https://krypt.cc').re
 type Level = KryptPayState['changes'];
 const level = (): Level => {
   const v = store.settings().kryptPayChanges;
-  return v === 'none' || v === 'mode' ? v : 'ask';
+  return v === 'none' || v === 'mode' || v === 'full' ? v : 'ask';
 };
 const modeOf = (k: string | undefined): 'test' | 'live' | null => (k?.startsWith('kpsk_live_') ? 'live' : k?.startsWith('kpsk_test_') ? 'test' : null);
 
@@ -130,6 +130,7 @@ export function gate(tool: string, args: Record<string, unknown>): string | null
   if (modeOf(secrets.get(KEY)) !== 'live') return null;
   const lv = level();
   if (lv === 'none') return null; // the tool refuses it
+  if (lv === 'full') return null; // the thread's own access decides, as for any other tool
   const method = String(args.method ?? '');
   const path = cleanPath(args.path);
   if (!path) return null; // the tool refuses it
@@ -223,7 +224,7 @@ export async function setKey(raw: string | null): Promise<PayState> {
 /** For the Plugins page. Looks only: one GET /v1/account. */
 export async function check(): Promise<Array<{ label: string; ok: boolean; note?: string; advisory?: boolean }>> {
   const k = secrets.get(KEY);
-  if (!k) return [{ label: 'A key', ok: false, note: 'Paste a secret key under Settings below.' }];
+  if (!k) return [{ label: 'A key', ok: false, note: 'Paste a secret key and press Save.' }];
   const r = await readAccount(k);
   lastError = r.ok ? '' : r.note;
   const out: Array<{ label: string; ok: boolean; note?: string; advisory?: boolean }> = [{ label: 'The key works', ok: r.ok, note: r.note }];
@@ -301,7 +302,7 @@ function defineTools(tid: string, register: Reg, acp: boolean): void {
     guard(async (key) => {
       const r = await api(key, 'GET', '/account');
       const lv = level();
-      const note = modeOf(key) === 'live' ? (lv === 'none' ? 'A live key. The person has set Krypt Pay to look only: change is refused.' : acp ? 'A live key. On this agent change is refused with a live key: ask the person for a test key, or to make the change themselves.' : lv === 'mode' ? "A live key: changes are real. Refunds, ended access, deletes and anything else that cannot be undone or reaches a buyer ask the person first; every other change follows this thread's mode and may run without anyone checking it, so be sure of it before you call change." : 'A live key: changes are real and the person is asked before each one.') : 'A test key: nothing it does is real, moves money or reaches anyone.';
+      const note = modeOf(key) === 'live' ? (lv === 'none' ? 'A live key. The person has set Krypt Pay to look only: change is refused.' : lv === 'full' ? "A live key: changes are real, and the person has given full access. A refund, a delete or a message to a buyer may run without anyone checking it, so do only what was asked and be sure of it before you call change." : acp ? 'A live key. On this agent change is refused with a live key: ask the person for a test key, or to make the change themselves.' : lv === 'mode' ? "A live key: changes are real. Refunds, ended access, deletes and anything else that cannot be undone or reaches a buyer ask the person first; every other change follows this thread's mode and may run without anyone checking it, so be sure of it before you call change." : 'A live key: changes are real and the person is asked before each one.') : 'A test key: nothing it does is real, moves money or reaches anyone.';
       const res = shown(r);
       res.content[0].text = `${note}\n${res.content[0].text}`;
       return res;
@@ -364,7 +365,7 @@ function defineTools(tid: string, register: Reg, acp: boolean): void {
   register(
     'change',
     {
-      description: "Change something in the shop: any POST, PATCH or DELETE endpoint of the Krypt Pay API (create a checkout session, refund an order, end access, reply to a ticket, run a test helper). With a live key the person is asked first. Read the endpoint in docs before calling.",
+      description: "Change something in the shop: any POST, PATCH or DELETE endpoint of the Krypt Pay API (create a checkout session, refund an order, end access, reply to a ticket, run a test helper). With a live key the person is asked first, unless they gave full access. Read the endpoint in docs before calling.",
       inputSchema: {
         method: z.enum(['POST', 'PATCH', 'DELETE']),
         path,
@@ -382,9 +383,9 @@ function defineTools(tid: string, register: Reg, acp: boolean): void {
         if (live) {
           const lv = level();
           if (lv === 'none') return fail('The person has set Krypt Pay to look only, so nothing was changed. Tell them what you wanted to change and why; they can make the change themselves or allow changes in Plugins, Krypt Pay.');
-          if (acp) return fail('Nothing was changed. With a live key this agent may only read, because its permission prompts are its own and the app cannot put its approval in front of a real change. Ask the person to make the change, to run this in a Claude Code thread, or to save a test key.');
+          if (acp && lv !== 'full') return fail('Nothing was changed. With a live key this agent may only read, because its permission prompts are its own and the app cannot put its approval in front of a real change. Ask the person to make the change, or to pick Full access in Plugins, Krypt Pay.');
           // The hook asked the person and recorded the answer. A call that did not pass through it is not run.
-          if ((lv === 'ask' || always(a.method, p)) && !takeApproval(tid, a)) return fail('Nothing was changed: this change to a real shop needs the person\'s approval and none was recorded for this exact call. Call change once more with the same values.');
+          if (lv !== 'full' && (lv === 'ask' || always(a.method, p)) && !takeApproval(tid, a)) return fail('Nothing was changed: this change to a real shop needs the person\'s approval and none was recorded for this exact call. Call change once more with the same values.');
         }
         return shown(await api(key, a.method, p, { body: a.method === 'DELETE' && a.body === undefined ? undefined : (a.body ?? {}), idem: a.method === 'POST' ? (a.idempotency_key ?? crypto.randomUUID()) : undefined }));
       }),
@@ -400,7 +401,7 @@ export function sdkServer(sdk: Sdk, tid: string) {
   return sdk.createSdkMcpServer({ name: SERVER, version: '1.0.0', instructions: INSTRUCTIONS, alwaysLoad: true, tools });
 }
 
-// Over http, for ACP agents: reads, and changes with a test key only.
+// Over http, for ACP agents: reads, and changes with a test key or on Full access.
 const host = mcphost.threadHost({ name: 'krypt-pay', instructions: INSTRUCTIONS, on: mounted, define: (tid, register) => defineTools(tid, register, true) });
 export const warm = host.warm;
 export const endRun = host.endRun;

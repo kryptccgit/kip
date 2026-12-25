@@ -68,10 +68,10 @@ export function PhoneTab() {
           </div>
         </div>
       )}
-      <Row label="Threads on the phone" hint="A line each: titles and what they are doing. Read: open a thread and see its last messages, with keys and tokens hidden. Read, message, stop: also write to a thread or stop its turn. A thread in a freer mode than your default takes messages from this computer only.">
+      <Row label="Threads on the phone" hint="A line each: titles and what they are doing. Read: open a thread and see its last messages, with keys and tokens hidden. Read, message, stop: also write to a thread or stop its turn.">
         <GlassSegmented<'off' | 'read' | 'full'>
           size="xs"
-          value={settings.phoneThreads ?? 'read'}
+          value={settings.phoneThreads ?? 'full'}
           onChange={(v) => void save({ phoneThreads: v })}
           options={[
             { value: 'off', label: 'A line each' },

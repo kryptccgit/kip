@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Plate, PlateFile } from '@shared/types';
 import { PLATE_LIMITS, PLATE_WARN_TOKENS, blanksOf, cleanPath, tokensOf, type ParsedPlate } from '@shared/plates';
 import { useApp } from '../../state/store';
+import { hold } from '../../lib/hold';
 import { openPlate, setPlates, thousands, usePlates } from '../../lib/plates';
 import { BTN, BTN_DANGER, BTN_PRIMARY, Card, Heading } from './parts';
 
@@ -16,6 +17,7 @@ const BLANK: Plate = { id: '', name: '', body: '' };
 
 /** What is typed and not saved, by plate ('' is the new one): folding the card or leaving the page must not throw it away. Gone when the app closes. */
 const drafts = new Map<string, Plate>();
+hold(() => drafts.size > 0);
 
 function Editor({ p, onDone }: { p: Plate; onDone?: () => void }) {
   const templates = useApp((s) => s.settings.templates) ?? [];

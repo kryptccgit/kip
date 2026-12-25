@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { ChevronLeft, X } from 'lucide-react';
 import { useApp } from '../state/store';
+import { askAhead } from '../lib/asked';
 import { cls } from '../lib/format';
 import { useEscape } from './ui';
 import { TopButtons } from './HomeTop';
@@ -12,7 +13,6 @@ import { SimpleSettings } from './settings/SimpleSettings';
 import { ExperienceSwitch } from './SimpleStart';
 import { useSimple } from '../lib/simple';
 import { usePlateInUse } from '../lib/plates';
-import { ChevronLeft } from 'lucide-react';
 
 // Settings and the add-ons as pages in the main pane, in a thread's place. Settings has a list of its sections down
 // the left, each one a page of its own; a page the rail has an icon for (Plugins, Agents, Connectors) fills
@@ -23,7 +23,11 @@ import { ChevronLeft } from 'lucide-react';
 export function HubPage() {
   const plugins = useApp((s) => s.showPlugins);
   const tab = useApp((s) => s.settingsTab);
-  const cur: HubId = plugins ? 'plugins' : tab;
+  // Left for a page that is still loading, this one stands a moment longer (App.tsx): on the section it was on.
+  const open = useApp((s) => s.showSettings || s.showPlugins);
+  const last = useRef<HubId>(plugins ? 'plugins' : tab);
+  if (open) last.current = plugins ? 'plugins' : tab;
+  const cur = last.current;
   const simple = useSimple();
   const plainKeys = useApp((s) => s.keysPlain);
   // Opened from the rail: the whole pane, no Settings list beside it.
@@ -50,6 +54,8 @@ export function HubPage() {
     }, 80);
     return () => clearTimeout(t);
   }, [find, cur]);
+  // What Models, Token use and General draw above the rest of their page: there before the page is.
+  useEffect(() => askAhead('usage', 'scan', 'free', 'home'), []);
   const close = (): void => {
     // Fields here save when they lose focus, and a page taken away by Esc never gives its field that event.
     (document.activeElement as HTMLElement | null)?.blur();
@@ -63,9 +69,9 @@ export function HubPage() {
 
   return (
     <div className="relative flex h-full flex-col">
-      {/* The window's own buttons sit over this strip on Windows and Linux; Usage and Help sit left of them. */}
+      {/* The window's own buttons sit over this strip on Windows and Linux; Usage and Help sit left of them (--win-r, lib/shell.ts). */}
       <div className="drag h-10 shrink-0" />
-      <TopButtons className={cls('absolute top-1.5 z-20', window.krypt.platform === 'darwin' ? 'right-4' : 'right-[150px]')} />
+      <TopButtons className="absolute right-[max(1rem,var(--win-r,150px))] top-1.5 z-20" />
       <div className="no-drag flex min-h-0 flex-1">
         {/* Under 1240 px the list is icons only, so the page keeps its room. */}
         {!own && (
@@ -95,7 +101,7 @@ export function HubPage() {
         </nav>
         )}
         {/* Keyed by section: each page starts at its top. The steps inside Plugins see to it themselves (lib/stepScroll.ts). */}
-        <div key={cur} ref={page} data-hub-scroll className="relative min-w-0 flex-1 overflow-y-auto">
+        <div key={cur} ref={page} data-hub-scroll className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <button onClick={close} title="Close (Esc)" className="absolute right-5 top-1 z-10 rounded-lg p-1.5 text-krypt-muted hover:bg-white/10 hover:text-white">
             <X className="h-4 w-4" />
           </button>

@@ -2,13 +2,14 @@ import './datadir';
 import os from 'node:os';
 import { openExternal, openPage } from './open';
 import * as awake from './awake';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, Notification, session, shell, systemPreferences, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, screen, session, shell, systemPreferences, Tray } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { claudeLabel, firstModel, KIP, MODELS, MODES, type CutOff, type WorkKind, type ThreadMeta as JMeta, type DbConnection, type DockState, type CenterState, type PlateUsed, type PlateWhere, type RepingStart, type InstrReport, type Settings as AppSettings, type ApprovalRule, type Automation, type Connector, type OpenAgent, type Decision, type PhoneState, type DiffScope, type Effort, type BrowserState, type CompareResult, type IslandState, type LimitInfo, type MemoryFact, type OutgoingAttachment, type ThreadOrganise, type PermissionMode, type Project, type ProviderConfig, type ScanTarget, type ScopeState, type Settings, type Task, type ThreadEvent, type ThreadMeta, type ThreadView } from '../shared/types';
+import { claudeLabel, firstModel, KIP, MODELS, MODES, type CutOff, type WorkKind, type ThreadMeta as JMeta, type DbConnection, type DockState, type CenterState, type PlateUsed, type PlateWhere, type RepingStart, type InstrReport, type Settings as AppSettings, type ApprovalRule, type Automation, type Connector, type OpenAgent, type Decision, type PhoneState, type DiffScope, type Effort, type BrowserState, type CompareResult, type IslandState, type LeftOff, type LimitInfo, type MemoryFact, type OutgoingAttachment, type ThreadOrganise, type PermissionMode, type Project, type ProviderConfig, type ScanTarget, type ScopeState, type Settings, type Task, type ThreadEvent, type ThreadMeta, type ThreadView } from '../shared/types';
+import { modeRank, savedMode } from '../shared/agentmodes';
 import { TOKEN_PRESETS } from '../shared/tokenPresets';
 import { agentLabel } from '../shared/modelNames';
 import { cardName, farSay } from '../shared/linked';
@@ -21,6 +22,8 @@ import * as promptcheck from './promptcheck';
 import * as applog from './applog';
 import * as activity from './activity';
 import * as attachments from './attachments';
+import * as backdrops from './backdrops';
+import * as myprofiles from './myprofiles';
 import * as automations from './automations';
 import * as journal from './journal';
 import type { AddonShare } from '../shared/addons';
@@ -32,7 +35,11 @@ import * as routes from './routes';
 import * as findings from './findings';
 import * as chief from './chief';
 import * as cli from './cli';
+import * as cliextra from './cliextra';
+import * as cliwork from './cliextra/work';
+import * as cliseat from './cliseat';
 import * as crew from './crew';
+import * as clash from './clash';
 import * as guard from './guard';
 import * as memory from './memory';
 import * as phone from './phone';
@@ -50,6 +57,9 @@ import * as projecttrust from './projecttrust';
 import * as triggers from './triggers';
 import * as flowsteps from './flowsteps';
 import { flowOf } from '../shared/flow';
+import { outWords } from '../shared/out';
+import { endOf, waits, whenAt } from '../shared/turnend';
+import { overWords } from '../shared/when';
 import { withScheme } from '../shared/serveraddr';
 import { insteadOf, startModel } from '../shared/startson';
 import * as updates from './updates';
@@ -58,9 +68,11 @@ import * as usage from './usage';
 import * as island from './island';
 import * as dock from './dock';
 import * as float from './float';
-import { overlaysWork } from './overlays';
+import { overlaysWork, type OverlayDeps } from './overlays';
 import { floatSize } from '../shared/float';
 import * as center from './center';
+import * as live from './live';
+import * as livefiles from './livefiles';
 import * as look from './look';
 import * as speechmodel from './speechmodel';
 import * as plates from './plates';
@@ -70,13 +82,19 @@ import * as instrfiles from './instrfiles';
 import * as cachefit from './cachefit';
 import { centerKey } from '../shared/center';
 import { cleanLook } from '../shared/look';
+import { filesUsed, keepLive, profileOp, profilesOf, type ProfileOp } from '../shared/profile';
 import * as route from './route';
+import * as search from './search';
 import * as scan from './scan';
+import { startsOnAuto } from '../shared/agentTiers';
 import * as newmodels from './newmodels';
 import { testEnv } from './testenv';
 import * as breaker from './breaker';
 import * as browser from './browser';
 import * as kip from './kip';
+import * as kiplook from './kiplook';
+import * as kipset from './kipset';
+import * as widgets from './widgets';
 import * as overview from './overview';
 import * as oauth from './oauth';
 import * as files from './files';
@@ -84,6 +102,7 @@ import * as editor from './editor';
 import { fileRef } from '../shared/filelink';
 import * as exporter from './exporter';
 import * as terminal from './terminal';
+import * as tidy from './tidy';
 import * as store from './store';
 import * as templates from './templates';
 import * as profiles from './profiles';
@@ -91,9 +110,11 @@ import * as desktop from './desktop';
 import * as vphone from './vphone';
 import * as android from './android';
 import * as plugins from './plugins';
+import * as packs from './packs';
 import * as ocr from './ocr';
 import * as imagegen from './imagegen';
 import * as share from './share';
+import * as spread from './spread';
 import * as recording from './recording';
 import * as docker from './docker';
 import * as secretask from './secretask';
@@ -122,6 +143,7 @@ import { guessOf, kindOf, scoresOf, wasteOf } from '../shared/work';
 import * as skillfiles from './skillfiles';
 import * as agentkit from './agentkit';
 import * as mcpfiles from './mcpfiles';
+import * as mcpwait from './mcpwait';
 import * as bus from './bus';
 import * as runner from './runner';
 import * as acp from './acp';
@@ -179,21 +201,57 @@ const log = (level: 'info' | 'warn' | 'error', msg: string): void => {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 attachments.registerScheme();
-app.on('second-instance', () => showWindow());
+// A start in the background (sign-in, the kip command) that finds Kip running already brings nothing to the front.
+app.on('second-instance', (_e, argv) => void (argv.includes('--hidden') || showWindow()));
 
 /** Start-up has reached its window. Asked for before that (a second launch, the Dock), it opens shown when start-up gets there: a window made earlier would answer nothing. */
 let started = false;
 let asked = false;
+/**
+ * A start in the background (with the computer, or by the kip command) loads no window, and holds back what only a person
+ * looking at the app needs: the overlays, reading plans, looking for models. The kip command, the phone, Discord and
+ * automations work. The first time any part of Kip is opened, all of it runs.
+ */
+let quiet = false;
+const held: Array<() => void> = [];
+const whenOpened = (run: () => unknown): void => {
+  if (quiet) held.push(() => void run());
+  else void run();
+};
+function opened(): void {
+  if (!quiet) return;
+  quiet = false;
+  log('info', 'opened: the rest of the app starts');
+  for (const run of held.splice(0)) {
+    try {
+      run();
+    } catch (e) {
+      log('warn', `after opening: ${(e as Error).message}`);
+    }
+  }
+  syncTray();
+}
+
 function showWindow(): void {
   if (!started) {
     asked = true;
     return;
   }
+  // After the window: it comes first.
+  if (quiet) setTimeout(opened, 0);
   if (!win) return createWindow(true);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
   if (win.webContents.isCrashed()) win.webContents.reload();
+}
+
+/** The window in the app's own look, for when the person's own left nothing to press in it (ownLook in src/main.tsx). A new place in the same page: nothing loads again. */
+function showOwnLook(): void {
+  showWindow();
+  if (!win) return;
+  if (DEV_URL) void win.loadURL(`${DEV_URL}#?safe`);
+  else void win.loadFile(path.join(__dirname, '../dist/index.html'), { hash: '?safe' });
 }
 
 /** The window's page process died (out of memory): load it again once by itself, then ask. Threads and what waits on the person live here, so nothing of them is lost. */
@@ -247,18 +305,18 @@ function writePicked(file: string, data: string | Buffer): string | null {
   }
 }
 
-/** In the tray while automations can run, so closing the window doesn't stop them. */
+/** In the tray for as long as Kip runs: closing the window leaves the kip command, automations and the phone working. */
 function syncTray(): void {
   const s = store.settings();
-  // An overlay this screen can't show is no reason to stay: the window would hide with nothing left to bring it back.
   const drawn = overlaysWork();
-  const want = s.keepInTray && (automations.anyActive() || (drawn && (s.island || !!s.dock || !!s.float)));
-  if (!want) {
+  // Tucked away counts as hidden: "Show" is what brings it back.
+  const on = { island: s.island && !s.islandTucked && !quiet, float: !!s.float && !quiet, dock: !!s.dock && !s.dockTucked && !quiet };
+  if (!s.keepInTray) {
     if (tray) {
       tray.destroy();
       tray = null;
       // The window was hidden to the tray: with no tray to come back from, it shows again rather than run unseen.
-      if (!quitting && win && !win.isDestroyed() && !win.isVisible() && !testEnv('KRYPT_STAY_HIDDEN')) showWindow();
+      if (!quitting && (win ? !win.isDestroyed() && !win.isVisible() : rested) && !testEnv('KRYPT_STAY_HIDDEN')) showWindow();
     }
     return;
   }
@@ -267,15 +325,16 @@ function syncTray(): void {
     tray = new Tray(icon);
     tray.on('click', showWindow);
   }
-  tray.setToolTip(drawn && s.island ? 'Kip is in the top bar' : 'Kip: automations are on');
+  tray.setToolTip('Kip Agent');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Open Kip', click: showWindow },
+      { label: 'Open Kip in its own look', click: showOwnLook },
       ...(drawn
         ? [
-            { label: s.island ? "Hide Kip's bar" : "Show Kip's bar", click: () => setIsland(!store.settings().island, true) },
-            { label: s.float ? 'Hide floating Kip' : 'Show floating Kip', click: () => setFloat(!store.settings().float) },
-            { label: s.dock ? 'Hide the thread dock' : 'Show the thread dock', click: () => setDock(!store.settings().dock) },
+            { label: on.island ? "Hide Kip's bar" : "Show Kip's bar", click: () => setIsland(!on.island, true) },
+            { label: on.float ? 'Hide floating Kip' : 'Show floating Kip', click: () => setFloat(!on.float) },
+            { label: on.dock ? 'Hide the thread dock' : 'Show the thread dock', click: () => setDock(!on.dock) },
           ]
         : []),
       ...(s.center !== false ? [{ label: 'Open the command center', click: () => center.open() }] : []),
@@ -297,10 +356,46 @@ function setZoom(): void {
   if (win && !win.isDestroyed() && win.webContents.getZoomFactor() !== f) win.webContents.setZoomFactor(f);
 }
 
+/** The window's own buttons and what is behind the page while it loads, light or dark. */
+const isLight = (): boolean => {
+  const { mode } = cleanLook(store.settings().look);
+  return mode === 'light' || (mode === 'system' && !nativeTheme.shouldUseDarkColors);
+};
+const buttons = (): { color: string; symbolColor: string; height: number } => ({ color: '#00000000', symbolColor: isLight() ? '#16161dcc' : '#ffffffcc', height: 40 });
+function setTone(): void {
+  if (!win || win.isDestroyed()) return;
+  if (process.platform !== 'darwin') win.setTitleBarOverlay(buttons());
+  win.setBackgroundColor(isLight() ? '#EEEEF2' : '#050409');
+}
+
+/** Another look is in use: the zoom, and the overlay windows. The main window takes it from its settings. */
+function lookChanged(s: Settings): void {
+  setZoom();
+  setTone();
+  live.restyle();
+  for (const w of [island, dock, float, center, live]) w.window()?.webContents.send('look:changed', s.look);
+}
+
+/** Do something with the list of profiles and tell every window. The window's own way in, and an imported file's. */
+/** What a profile put on: saved, and on every window. */
+function wearLook(patch: Partial<Settings>): Settings {
+  const settings = store.saveSettings(patch);
+  // Renaming or moving one changes nothing on screen.
+  if ('look' in patch) lookChanged(settings);
+  win?.webContents.send('settings:changed', settings);
+  return settings;
+}
+function doProfile(op: ProfileOp): { settings: Settings; error?: string } {
+  const patch = profileOp(store.settings(), op);
+  if (typeof patch === 'string') return { settings: store.settings(), error: patch };
+  return { settings: wearLook(patch) };
+}
+
 /** Kip's bar on or off from outside Settings (its own Hide button, the tray, Ctrl+Alt+K). Hidden that way, Ctrl+Alt+K brings it back. */
 function setIsland(on: boolean, wakeable = false): void {
   // Turned on from the tray or the shortcut: it shows in full, not tucked.
   const s = store.saveSettings(on ? { island: on, islandTucked: false } : { island: on });
+  if (on) opened();
   if (on) island.push();
   if (on) island.show();
   else island.hide(wakeable ? () => setIsland(true) : undefined);
@@ -312,6 +407,7 @@ function setIsland(on: boolean, wakeable = false): void {
 /** Floating Kip on or off from outside Settings (his own menu, the tray). */
 function setFloat(on: boolean): void {
   const s = store.saveSettings({ float: on });
+  if (on) opened();
   syncFloat();
   syncTray();
   win?.webContents.send('settings:changed', s);
@@ -322,11 +418,34 @@ function syncFloat(): void {
   float.syncKey();
 }
 
-function syncLogin(): void {
-  if (!app.isPackaged) return;
+/** Whether the person switched our start entry off in their system's own settings (Task Manager, Login Items, the desktop's list). */
+function loginRefused(file: string): boolean {
+  if (!store.settings().loginSet) return false;
+  if (process.platform === 'linux') return !fs.existsSync(file) || /^(Hidden=true|X-GNOME-Autostart-enabled=false)\s*$/m.test(fs.readFileSync(file, 'utf8'));
+  const now = app.getLoginItemSettings({ args: ['--hidden'] });
+  if (process.platform === 'darwin') return !now.openAtLogin;
+  return now.launchItems.some((i) => i.path.toLowerCase() === process.execPath.toLowerCase() && !i.enabled);
+}
+
+/** `start`: at the app's own start, where a switch turned off outside the app counts as a no. A change in Settings is what the person wants now. */
+function syncLogin(start = false): void {
+  // A copy on a data folder of its own (the smoke test) once pointed the entry of the installed app at itself.
+  if (!cli.installed()) return;
+  const entry = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'krypt-agent.desktop');
+  try {
+    if (start && store.settings().openAtLogin && loginRefused(entry)) {
+      store.saveSettings({ openAtLogin: false });
+      log('info', "start with the computer: switched off in the system's settings");
+      // Left as it is: writing the entry again would switch it back on.
+      return;
+    }
+  } catch (e) {
+    log('warn', `start with the computer: ${(e as Error).message}`);
+  }
+  if (store.settings().openAtLogin !== !!store.settings().loginSet) store.saveSettings({ loginSet: store.settings().openAtLogin });
   // Electron registers login items on Windows and macOS only. On Linux it is a desktop entry in the autostart folder.
   if (process.platform === 'linux') {
-    const file = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'krypt-agent.desktop');
+    const file = entry;
     try {
       if (!store.settings().openAtLogin) {
         if (fs.existsSync(file)) fs.rmSync(file);
@@ -354,11 +473,11 @@ function createWindow(visible = true): void {
     // Started hidden, the page must know it. Otherwise it counts as on screen, and after a few seconds of a streaming answer
     // Chromium never returns from scrolling it: the window then opens dead. (`ready-to-show` does not fire; only a shown start uses it.)
     paintWhenInitiallyHidden: visible,
-    backgroundColor: '#050409',
+    backgroundColor: isLight() ? '#EEEEF2' : '#050409',
     title: 'Kip Agent',
     icon: path.join(__dirname, '../resources/krypt.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: process.platform === 'darwin' ? undefined : { color: '#00000000', symbolColor: '#ffffffcc', height: 40 },
+    titleBarOverlay: process.platform === 'darwin' ? undefined : buttons(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -368,7 +487,20 @@ function createWindow(visible = true): void {
       webviewTag: true,
     },
   });
-  win.once('ready-to-show', () => visible && win?.show());
+  const wide = rested?.wide;
+  if (rested && screen.getAllDisplays().some((d) => overlaps(d.workArea, rested!.bounds))) {
+    const b = rested.bounds;
+    win.setBounds(b);
+    // Electron makes a window with its own title bar a little larger than asked: taken off again, or it grows each time.
+    const n = win.getNormalBounds();
+    win.setBounds({ ...b, width: 2 * b.width - n.width, height: 2 * b.height - n.height });
+  }
+  rested = null;
+  win.once('ready-to-show', () => {
+    if (!visible) return;
+    if (wide) win?.maximize();
+    win?.show();
+  });
   // The person's text size (Settings, Appearance): the main window's zoom. Isolated, because by default Chromium shares a zoom
   // across windows of one origin, and the island loads the same page: its hit test counts in its own pixels.
   win.webContents.setZoomMode('isolated');
@@ -378,22 +510,29 @@ function createWindow(visible = true): void {
   w.webContents.on('render-process-gone', (_e, d) => d.reason !== 'clean-exit' && revive(w));
   // A queued message whose editor was open there no longer waits for it.
   w.webContents.on('render-process-gone', () => queue.editorsGone());
-  w.webContents.on('did-start-navigation', (d) => d.isMainFrame && !d.isSameDocument && queue.editorsGone());
+  w.webContents.on('did-start-navigation', (d) => {
+    if (!d.isMainFrame || d.isSameDocument) return;
+    pageUp = false;
+    queue.editorsGone();
+  });
   // Back in front: the plan may have been used elsewhere meanwhile (the limit readout, refreshPlan).
   win.on('focus', () => (void refreshPlan(false, true), void refreshAgents()));
   win.on('show', () => (void refreshPlan(false, true), void refreshAgents()));
-  // With automations on, closing the window hides it: they keep running from the tray.
+  // Closing the window hides it: Kip stays in the tray (syncTray).
   win.on('close', (e) => {
     if (quitting) return;
     if (tray) {
       e.preventDefault();
       win?.hide();
+      stillHere();
+      restLater();
       return;
     }
     if (testEnv('KRYPT_STAY_HIDDEN') || !store.threads().some((t) => runner.isRunning(t.id))) return;
     e.preventDefault();
     askClose(w);
   });
+  widgets.guard(win.webContents);
   // Links open in the real browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void openExternal(url);
@@ -410,6 +549,11 @@ function createWindow(visible = true): void {
   else void win.loadFile(path.join(__dirname, '../dist/index.html'));
   win.on('closed', () => {
     win = null;
+    pageUp = false;
+    untold = [];
+    queue.editorsGone();
+    // Unloaded in the tray: agents go on, with their preview pages.
+    if (rested) return;
     // The agents' hidden preview pages are windows too: without this they would keep the app running unseen.
     pane.shutdown();
     // No tray to come back from: the island alone would keep the app running unseen.
@@ -417,10 +561,66 @@ function createWindow(visible = true): void {
   });
 }
 
+/**
+ * Closed to the tray for a while, the window is unloaded: its page is most of what the app holds in memory. The page has
+ * the last word (leave in src/lib/rest.ts): it says no while anything in it would be lost, and is asked again later. The
+ * next opening makes a new window that goes on where this one was. Everything else runs in main and doesn't notice.
+ */
+const REST_MS = Number(testEnv('KRYPT_REST_MS')) || 10 * 60_000;
+let restTimer: ReturnType<typeof setTimeout> | undefined;
+/** The unloaded window's place on the screen, until there is a new one. */
+let rested: { bounds: Electron.Rectangle; wide: boolean } | null = null;
+let left: LeftOff | undefined;
+/** The threads that were on screen. One that cannot be read now is left out. */
+function leftViews(): ThreadView[] {
+  if (!left) return [];
+  const { activeThreadId: at, besideTid, showSide } = left.state;
+  return [at, besideTid, showSide && at ? store.thread(at)?.sideId : null].flatMap((tid) => {
+    try {
+      return (tid && threadView(tid)) || [];
+    } catch (e) {
+      log('warn', `the window opens without a thread: ${(e as Error).message}`);
+      return [];
+    }
+  });
+}
+const away = (): boolean => !!win && !win.isDestroyed() && !win.isVisible() && !!tray && !quitting;
+function restLater(): void {
+  clearTimeout(restTimer);
+  restTimer = setTimeout(() => {
+    if (!away()) return;
+    win!.webContents.send('app:rest');
+    restLater();
+  }, REST_MS);
+  restTimer.unref();
+}
+function rest(to: LeftOff | null): void {
+  // A file dialog or a question of this window's is still open.
+  if (!to || !away() || !pageUp || !win!.isEnabled()) return;
+  clearTimeout(restTimer);
+  left = to;
+  rested = { bounds: win!.getNormalBounds(), wide: win!.isMaximized() };
+  log('info', 'the window was closed for a while: unloaded until it is opened');
+  win!.destroy();
+}
+const overlaps = (a: Electron.Rectangle, b: Electron.Rectangle): boolean => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 100 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 100;
+
+/** The first close: where Kip went, and how to stop it. */
+function stillHere(): void {
+  const s = store.settings();
+  if (s.trayTold || testEnv('KRYPT_STAY_HIDDEN') || !Notification.isSupported()) return;
+  store.saveSettings({ trayTold: true });
+  new Notification({
+    title: 'Kip is still running',
+    body: `It waits in the ${process.platform === 'darwin' ? 'menu bar' : 'tray'}, so kip works in any terminal. Right-click its icon to quit. Settings, General changes this.`,
+  }).show();
+}
+
 function emit(ev: ThreadEvent): void {
   // A run of the usage scan is nobody's thread: nothing of it reaches the window, the island, the dock or the phone.
   if (scan.owns(ev.threadId)) return;
   win?.webContents.send('thread:event', ev);
+  live.event(ev);
   island.push();
   float.push();
   center.push();
@@ -480,7 +680,18 @@ function decideAny(tid: string, itemId: string, d: Decision, by: string): void {
   activity.decidedBy(tid, itemId, by);
   // A rewritten plan is typed in the window. The phone, Telegram and the island only say yes or no.
   if (d.kind === 'plan' && d.plan !== undefined && by !== 'app') d = { kind: 'plan', approve: d.approve, feedback: d.feedback };
-  runner.decide(tid, itemId, d);
+  // Words with a no go in as the person's own next message. The agent protocol has no room for them, and Claude does not
+  // take orders from a tool's result, where the engine puts them.
+  const no = d.kind === 'approval' && !d.allow && store.findItem(tid, itemId)?.kind === 'approval' ? d.message?.trim() : '';
+  if (!no || d.kind !== 'approval') return runner.decide(tid, itemId, d);
+  const say = (): Promise<void> => queue.submit(tid, no, [], 'steer').catch((e: Error) => log('warn', `the words with a no were not sent: ${e.message}`));
+  const refuse = (): void => runner.decide(tid, itemId, { ...d, message: 'The user said no to this. Their next message says what they want instead.' });
+  // To Claude the words go first, so they are there when it reads the no: it asked what to do instead otherwise. An agent
+  // is stopped by a new message, with its question still open: there the no goes first.
+  if (store.provider(store.thread(tid)?.provider ?? 'claude')?.kind === 'acp') {
+    refuse();
+    void say();
+  } else void say().then(refuse);
 }
 
 /** Kip's last words in a thread's newest turn. */
@@ -528,12 +739,19 @@ function extensionFolder(): string {
 }
 const browserState = (): BrowserState => ({ ...browser.status(), folder: extensionFolder() });
 
+/** Tell the window's page something once it can hear it: a page that still starts would show its own first screen over it. */
+let pageUp = false;
+let untold: Array<() => void> = [];
+function tellPage(channel: string, ...args: unknown[]): void {
+  const send = (): void => void win?.webContents.send(channel, ...args);
+  if (pageUp) send();
+  else untold.push(send);
+}
+
 /** Show the app on a thread. */
 function openThread(tid: string): void {
   showWindow();
-  const send = (): void => void win?.webContents.send('app:select', tid);
-  if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', send);
-  else send();
+  tellPage('app:select', tid);
 }
 
 /** A thread just finished: the island opens for a moment to say so. */
@@ -546,6 +764,7 @@ function dockState(): DockState {
 /** The dock on or off from outside Settings (its own Hide button, the tray). */
 function setDock(on: boolean): void {
   const s = store.saveSettings(on ? { dock: on, dockTucked: false } : { dock: on });
+  if (on) opened();
   if (on) dock.push();
   if (on) dock.show();
   else dock.hide();
@@ -673,18 +892,30 @@ function setUpThread(t: ThreadMeta, provider: string, model: string, mode: Permi
   return meta;
 }
 
+interface NewThread {
+  provider: string;
+  model: string;
+  mode: PermissionMode;
+  worktree: boolean;
+  picked?: boolean;
+  named?: boolean;
+  share?: ThreadMeta['worktree'];
+}
 /**
  * A thread Kip, a teammate's lead or the command line starts: in a project, maybe in a worktree, on an agent.
  * `picked`: the caller named the model, so Auto model leaves the thread on it, like a person's own pick. `named`: it named a
- * free, local or key-based service (kip.pickAgent), which Auto would leave for another one.
+ * free, local or key-based service (kip.pickAgent), which Auto would leave for another one. `share`: it works in this
+ * worktree, its lead's, instead of the project's own folder.
  */
-async function startThread(pid: string, o: { provider: string; model: string; mode: PermissionMode; worktree: boolean; picked?: boolean; named?: boolean }): Promise<ThreadMeta> {
+async function startThread(pid: string, o: NewThread): Promise<ThreadMeta> {
   let t: ThreadMeta;
   if (o.worktree) {
     const r = await worktreeThread(pid);
     if (!r.meta) throw new Error(r.error ?? 'Could not make a worktree.');
     t = r.meta;
   } else t = store.createThread(pid);
+  // Its port too: the folder's dev server and environment are one.
+  if (!o.worktree && o.share) t = store.updateThread(t.id, { worktree: { ...o.share }, port: store.threads().find((x) => x.id !== t.id && x.worktree?.path === o.share!.path)?.port }) ?? t;
   // An agent that has not listed the model named starts on its own pick: nothing was chosen, so Auto stays.
   // Off even where Auto is not on for new threads: a teammate is sorted as background work unless its thread says no.
   if ((o.picked || o.named) && (store.provider(o.provider)?.kind !== 'acp' || agentmodels.pick(o.provider, o.model))) t = store.updateThread(t.id, { auto: false, route: undefined }) ?? t;
@@ -717,7 +948,6 @@ function handsOn(tid: string): void {
   guard.unwatch(tid);
   runner.setBudget(tid, undefined);
 }
-/** Why the phone page may not message a thread: Kip has his own box, and a mode freer than Kip's cap takes messages from this computer only. */
 /** What leaves this computer for the phone page or Telegram: every piece of text with keys and tokens hidden. Ids stay as they are. */
 function scrub<T>(v: T): T {
   if (typeof v === 'string') return activity.redact(v) as T;
@@ -735,8 +965,12 @@ function phoneSees(tid: string): boolean {
   return !t.settledAt && (runner.isRunning(tid) || t.updatedAt > Date.now() - 7 * 86_400_000);
 }
 
-function phoneLock(t: ThreadMeta): string | null {
-  if (t.projectId === KIP) return 'Write to Kip in the box on the first page.';
+/** The phone page is the person: a thread in any mode takes their messages. Kip has a box of his own there. */
+const phoneLock = (t: ThreadMeta): string | null => (t.projectId === KIP ? 'Write to Kip in the box on the first page.' : null);
+
+/** A linked computer's message may come from an agent there: a thread freer than the person's default is left alone. */
+function linkLock(t: ThreadMeta): string | null {
+  if (t.projectId === KIP) return 'Kip answers at his own computer.';
   const cap = kip.capMode('bypassPermissions');
   if (kip.RANK.indexOf(t.mode) > kip.RANK.indexOf(cap)) return `This thread runs in a freer mode (${MODES.find((m) => m.id === t.mode)?.label ?? t.mode}) than your default: message it from the computer.`;
   if (acp.freerThan(t, cap)) return `This thread's agent runs in a freer mode (${t.agent?.modes.find((m) => m.id === t.agent?.mode)?.name ?? t.agent?.mode}) than your default: message it from the computer.`;
@@ -783,6 +1017,7 @@ async function carryOn(tid: string, byPerson: boolean): Promise<void> {
   const ids = journal.interruptedOf(tid);
   if (!ids.length) return;
   journal.seen(ids);
+  if (byPerson) crew.cleared(tid);
   const why = capWhy();
   if (why && !byPerson) {
     // Held: the queue keeps it, paused, and Resume sends it.
@@ -820,20 +1055,53 @@ function capRows(now: number): LimitInfo[] {
   ];
 }
 
-/** Work nobody watches is not started on a model that is out, with no backup: it would only fail. Nor past the spending ceiling. */
-function refuseIfOut(o: { provider: string; model: string }): void {
+/** The AIs that could start work now, by name, the free one last. */
+function readyNow(): string[] {
+  return store
+    .providers()
+    .filter((p) => {
+      if (!p.enabled || (p.kind === 'claude' && store.settings().claudeOut)) return false;
+      const who = kip.pickAgent(p.id);
+      return typeof who !== 'string' && !breaker.outOf(who.provider, who.model);
+    })
+    .sort((a, b) => Number(a.id === 'free') - Number(b.id === 'free') || a.name.localeCompare(b.name))
+    .map((p) => p.name);
+}
+/** Work nobody watches is not started on a model that is out, with no backup: it would only fail. Nor past the spending ceiling. `agents`: another agent counts as a backup. */
+function refuseIfOut(o: { provider: string; model: string }, agents = true): void {
   const cap = capWhy();
   if (cap) throw new Error(cap);
-  const b = breaker.blocked(o.provider, o.model);
-  if (b) throw new Error(`${runner.modelLabel(`${o.provider}::${o.model}`)} is out (${b.why}) until about ${breaker.until(b)}. Use another model, or try again then.`);
+  const b = breaker.blocked(o.provider, o.model, { agents });
+  if (!b) return;
+  const ready = readyNow();
+  throw new Error(`${runner.modelLabel(`${o.provider}::${o.model}`)} is out (${outWords(b)}) until about ${whenAt(b.until)}. ${ready.length ? `Ready now: ${ready.join(', ')}. Use one of them, or try again then.` : 'No other AI that is on is ready. Try again then.'}`);
 }
 /** A thread started for the person, not by them. */
-async function startUnattended(pid: string, o: { provider: string; model: string; mode: PermissionMode; worktree: boolean; picked?: boolean; named?: boolean }, lead?: string): Promise<ThreadMeta> {
-  refuseIfOut(o);
+async function startUnattended(pid: string, o: NewThread, lead?: string): Promise<ThreadMeta> {
+  // A run's threads never move to another agent (runner.ts, nextBackup).
+  refuseIfOut(o, !lead || !automations.inRun(lead));
   const t = await startThread(pid, o);
   // A teammate of an automation run gets that run's limits instead (automations.adopt).
   if (!lead || !automations.inRun(lead)) watchUnattended(t.id, true);
   return t;
+}
+
+/** A teammate that is freer than its lead is now: down to the lead's mode, or for another agent to its own mode nearest below it, as when its session begins. */
+async function lowerMode(tid: string, mode: PermissionMode): Promise<void> {
+  const t = store.thread(tid);
+  if (!t) return;
+  const cap = kip.RANK.indexOf(mode);
+  // Only ever stricter: an agent can be in a freer mode of its own on a thread whose cap is stricter already.
+  const over = kip.RANK.indexOf(t.mode) > cap;
+  if (store.provider(t.provider ?? 'claude')?.kind !== 'acp') return over ? runner.setMode(tid, mode) : undefined;
+  // The cap for its next session, and for what it asks.
+  const m = over ? store.updateThread(tid, { mode }) : undefined;
+  if (m) emit({ type: 'meta', threadId: tid, meta: { ...m } });
+  const own = [...(t.agent?.modes ?? [])].sort((a, b) => modeRank(b) - modeRank(a));
+  const cur = own.find((x) => x.id === savedMode(t.agent));
+  const to = own.find((x) => modeRank(x) <= cap) ?? own[own.length - 1];
+  // Not runner.setMode: it says a refusal in the thread, and the task would start in the freer mode all the same.
+  if (to && (!cur || modeRank(cur) > cap) && to.id !== cur?.id) await acp.setMode(tid, to.id);
 }
 
 /** Kip's current conversation, or a new one. */
@@ -865,8 +1133,11 @@ function limitList(): LimitInfo[] {
     status: 'rejected' as const,
     type: `out:${b.key}`,
     name: runner.modelLabel(b.key.includes('::') ? b.key : `${b.key}::`).trim() || b.key,
-    why: b.why,
+    why: outWords(b),
     resetsAt: b.until,
+    ...(b.guess ? { guess: true as const } : {}),
+    ...(b.held ? { held: true as const } : {}),
+    ...(b.why === 'rate' || b.why === 'overloaded' ? { brief: true as const } : {}),
     at: now,
   }));
   // Free services that are resting for a while (a day's allowance used up). The free router carries on with the next one.
@@ -883,11 +1154,21 @@ function limitList(): LimitInfo[] {
   const plan = [...limits.values()].sort((a, b) => rank(a) - rank(b) || (a.type ?? '').localeCompare(b.type ?? ''));
   // What went through Kip, for every AI that is on: many publish no limit at all, and this is known of each.
   const used: LimitInfo[] = [];
+  const read = agentlimits.rows(now);
+  const own = new Set(read.flatMap((r) => /^agent:([^:]+):own$/.exec(r.type ?? '')?.[1] ?? []));
   for (const [pid, n] of usage.byProvider(now)) {
     const p = store.provider(pid);
+    // Its program's own count holds these too.
+    if (own.has(pid)) continue;
     if (p?.enabled && n.month > 0) used.push({ status: 'allowed', type: `used:${pid}`, name: p.name, used: n, at: now });
   }
-  return [...plan, ...agentlimits.rows(now), ...used, ...out, ...resting, ...capRows(now)];
+  // An agent, or the free services, turned on but not used here yet: shown at nothing, not left out.
+  const services = free.standing(now);
+  for (const p of store.providers())
+    if (p.enabled && (p.kind === 'acp' || (p.id === 'free' && services.length)) && !own.has(p.id) && !used.some((r) => r.type === `used:${p.id}`)) used.push({ status: 'allowed', type: `used:${p.id}`, name: p.name, used: { month: 0, week: 0, hours: 0 }, at: now });
+  // None of them says how much is left: how each stands is what there is to show.
+  const standing: LimitInfo[] = store.provider('free')?.enabled ? services.map((s) => ({ status: 'allowed', type: `agent:free:${s.source}`, name: s.name, value: s.resting ? (s.resting >= s.total ? 'Resting' : `${s.total - s.resting} of ${s.total} ready`) : 'Ready', resetsAt: s.until, at: now })) : [];
+  return [...plan, ...read, ...standing, ...used, ...out, ...resting, ...capRows(now)];
 }
 let limitsTimer: ReturnType<typeof setTimeout> | null = null;
 /** To the window now, and to disk in a moment: a restart keeps the last reading and what is out. */
@@ -905,7 +1186,7 @@ function pushLimits(save = true): void {
 }
 function loadLimits(): void {
   try {
-    const j = JSON.parse(fs.readFileSync(limitsFile(), 'utf8')) as { limits?: LimitInfo[]; out?: Array<{ key: string; until: number; why: string }> };
+    const j = JSON.parse(fs.readFileSync(limitsFile(), 'utf8')) as { limits?: LimitInfo[]; out?: Parameters<typeof breaker.restore>[0] };
     const now = Date.now();
     for (const l of j.limits ?? []) if (l && typeof l.at === 'number' && (!l.resetsAt || ms(l.resetsAt) > now) && now - l.at < 8 * 86_400_000) limits.set(l.type ?? 'default', l);
     breaker.restore(j.out ?? []);
@@ -999,13 +1280,15 @@ function watchLimits(): void {
  * when the thread is opened (thread:organise). A snoozed thread comes back at once when it needs the
  * person or failed, and a compare thread's strip learns how the turn went.
  */
-function markAttention(tid: string, why: 'done' | 'needs' | 'failed'): void {
+function markAttention(tid: string, why: 'done' | 'needs' | 'failed', waits: boolean): void {
   const t = store.thread(tid);
   if (!t || t.side) return;
   const patch: Partial<ThreadMeta> = {};
   if (!t.unread) patch.unread = true;
-  if (t.snoozeUntil && why !== 'done') patch.snoozeUntil = undefined;
-  if (t.compare && t.compare.state !== why) patch.compare = { ...t.compare, state: why };
+  if (t.snoozeUntil && why !== 'done' && !waits) patch.snoozeUntil = undefined;
+  // One that waits for a limit is still at work: it neither failed nor needs the person.
+  const state = waits ? undefined : why;
+  if (t.compare && t.compare.state !== state) patch.compare = { ...t.compare, state };
   if (!Object.keys(patch).length) return;
   const m = store.updateThread(tid, patch);
   if (m) emit({ type: 'meta', threadId: tid, meta: { ...m } });
@@ -1104,6 +1387,51 @@ function savedLine(tid: string, tries = 3): void {
 /** Computer jobs asked for from Kip's window (desktop:task), until their first turn ends. */
 const deskTasks = new Set<string>();
 
+/** Threads whose running turn the person stopped, until the next turn begins. */
+const stops = new Set<string>();
+/** The person stops a thread, wherever they press it: its goal, its reping run and its team's answers wait for them. */
+function personStops(tid: string, goalNote: string, seatNote: string): void {
+  if (runner.isRunning(tid)) stops.add(tid);
+  goal.pause(tid, goalNote);
+  reping.onStop(tid, seatNote);
+  crew.halted(tid);
+  // It waited for their Carry on, and that is off now. The runner says nothing of a second end (cancelWait), but a lead
+  // was told that the answer still comes, and a review was told nothing.
+  if (!store.thread(tid)?.wait?.moved || runner.isRunning(tid)) return;
+  movedOn.delete(tid);
+  runner.cancelWait(tid, true);
+  crew.onTurn(tid, 'failed', 'the person stopped it');
+  reviewOver(tid);
+}
+/**
+ * Threads whose wait became the person's question, since they picked another model for it. Its goal and its Kip job heard
+ * that it stopped; once it goes on after all, by Carry on or the next message, they go on with it (takenUp). A lead
+ * keeps its teammate's task meanwhile (crew.ts).
+ */
+const movedOn = new Map<string, { goal: boolean; job: boolean }>();
+function reviewOver(tid: string): void {
+  review.onTurn(tid, 'failed');
+  review.proofTurn(tid, 'failed');
+}
+function takenUp(tid: string): void {
+  const was = movedOn.get(tid);
+  if (!was) return;
+  movedOn.delete(tid);
+  if (was.goal) goal.takeUp(tid);
+  if (was.job) kipwork.reopen(tid);
+}
+/** The person's press on what waits in a queue: a thread they had stopped is woken by its team's answers again. */
+function resumeQueue(tid: string): void {
+  crew.cleared(tid);
+  queue.resume(tid);
+}
+function steerNow(tid: string, id: string): Promise<void> {
+  crew.cleared(tid);
+  return queue.steerNow(tid, id);
+}
+/** Why a thread's turn ended early, for whoever waits on it (a lead, a Kip job). Undefined: the thread's own error says it (kipwork.whyEnded). */
+const whyEnded = (tid: string, stopped = false): string | undefined => (stops.has(tid) ? 'the person stopped it' : stopped ? 'it was stopped' : store.thread(tid)?.wait?.why);
+
 /** A desktop notification when a thread finishes or waits on the person while the window is in the background. */
 const lastNote = new Map<string, number>();
 function onAttention(tid: string, why: 'done' | 'needs' | 'failed', stopped = false): void {
@@ -1113,7 +1441,10 @@ function onAttention(tid: string, why: 'done' | 'needs' | 'failed', stopped = fa
     if (why !== 'needs' && store.settings().spendCap) pushLimits();
     return;
   }
-  markAttention(tid, why);
+  // Out of quota, and it carries on by itself at the reset: whoever waits on this thread goes on waiting.
+  const wait = store.thread(tid)?.wait;
+  const end = endOf(why === 'done', wait, stopped);
+  markAttention(tid, why, why !== 'needs' && end === 'waiting');
   // A Claude turn moved the plan's windows.
   if (why !== 'needs' && (store.thread(tid)?.provider ?? 'claude') === 'claude') void refreshPlan();
   else if (why !== 'needs') setTimeout(() => void refreshAgents(), 1500);
@@ -1127,23 +1458,29 @@ function onAttention(tid: string, why: 'done' | 'needs' | 'failed', stopped = fa
   if (!again) automations.onThread(tid, why);
   if (why === 'done') runner.turnOk(tid);
   if (why !== 'needs') {
+    const reason = end === 'done' ? undefined : whyEnded(tid, stopped);
     // A turn was paid for: the ceiling's rows in the sidebar move.
     if (store.settings().spendCap) pushLimits();
-    void goal.onTurn(tid, why === 'done');
+    void goal.onTurn(tid, end);
     void hooks.onTurn(tid, why === 'done');
+    // Before a Kip job hears of the turn: what is queued here keeps its task open.
+    if (why === 'done') clash.flush(tid);
     void verify.onTurn(tid, why === 'done');
     routes.onTurn(tid, why === 'done');
     learn.onTurn(tid);
     if (why === 'done') savedLine(tid);
-    review.onTurn(tid, why === 'done');
-    review.proofTurn(tid, why === 'done');
-    crew.onTurn(tid, why === 'done');
-    kipwork.onTurn(tid, why === 'done');
-    team = crew.announce(tid, why === 'done');
-    // A reping's seats end quietly while the run goes on; the turn that ends it, pauses it or asks the person is announced.
-    void reping.onTurn(tid, why === 'done');
-    if (reping.quiet(tid)) team = { as: 'quiet' };
+    review.onTurn(tid, end);
+    review.proofTurn(tid, end);
+    crew.onTurn(tid, end, reason);
+    kipwork.onTurn(tid, end, reason);
     const t = store.thread(tid);
+    // A lead that waits for a limit has not ended its team's round: that is announced when it has.
+    if (end !== 'waiting' || t?.crew) team = crew.announce(tid, why === 'done');
+    // A reping's seats end quietly while the run goes on; the turn that ends it, pauses it or asks the person is announced.
+    void reping.onTurn(tid, end);
+    if (reping.quiet(tid)) team = { as: 'quiet' };
+    // Said once: not again each time a wait ends at the same limit, or an automation's next run meets it.
+    if ((end === 'waiting' && wait!.n > 1) || (why === 'failed' && fromAutomation && automations.outAgain(tid))) team = { as: 'quiet' };
     // The result arrives a moment before the session counts as idle.
     // A run that was told is over by now, and a retry would run outside it.
     if (why === 'done' && (again || !inRun))
@@ -1156,15 +1493,21 @@ function onAttention(tid: string, why: 'done' | 'needs' | 'failed', stopped = fa
       const title = activity.redact(t.title);
       const reply = activity.redact(lastReply(tid) ?? '') || undefined;
       // Asked for from Kip's window: that is where the person looks for the answer.
-      if (deskTasks.delete(tid)) bus.item(kipThread().id, { kind: 'text', id: `q:${store.id()}`, text: why === 'done' ? (reply ?? 'Done.') : `That one stopped before it was done. It is in the thread "${title}".` });
-      if (team.as !== 'quiet') {
+      if (end === 'waiting') {
+        if (deskTasks.has(tid) && wait!.n === 1) bus.item(kipThread().id, { kind: 'text', id: `q:${store.id()}`, text: `That one ran out (${wait!.why}). It carries on by itself at about ${whenAt(wait!.until)}, in the thread "${title}".` });
+      } else if (deskTasks.delete(tid)) bus.item(kipThread().id, { kind: 'text', id: `q:${store.id()}`, text: why === 'done' ? (reply ?? 'Done.') : `That one stopped before it was done. It is in the thread "${title}".` });
+      if (team.as !== 'quiet' && end === 'waiting') {
+        const line = `Waits until about ${whenAt(wait!.until)}, then carries on by itself: ${title}`;
+        if (store.settings().telegramDone) void phone.tell(line).catch(() => undefined);
+        if (store.settings().discordDone) void discordbot.tell(line).catch(() => undefined);
+      } else if (team.as !== 'quiet') {
         const head = team.as === 'team' ? `Team (${team.teammates} teammate${team.teammates === 1 ? '' : 's'}): ${title}` : title;
         phone.onTurn(tid, why === 'done', head, reply, t.projectId === KIP, fromAutomation);
         discordbot.onTurn(tid, why === 'done', head, reply, t.projectId === KIP, fromAutomation);
       }
     }
     if (t) {
-      flash = { tid, title: t.title, ok: why === 'done', stopped, kip: t.projectId === KIP, at: Date.now() };
+      if (end !== 'waiting') flash = { tid, title: t.title, ok: why === 'done', stopped, kip: t.projectId === KIP, at: Date.now() };
       island.push();
       float.push();
       center.push();
@@ -1173,7 +1516,7 @@ function onAttention(tid: string, why: 'done' | 'needs' | 'failed', stopped = fa
       setTimeout(() => island.push(), 8200);
     }
   }
-  if (team.as === 'quiet' || !win || (win.isFocused() && win.isVisible()) || !store.settings().notifications || !Notification.isSupported()) return;
+  if (team.as === 'quiet' || (win && win.isFocused() && win.isVisible()) || !store.settings().notifications || !Notification.isSupported()) return;
   const t = store.thread(tid);
   if (!t) return;
   // One per thread every few seconds: an agent can ask several things at once.
@@ -1182,16 +1525,13 @@ function onAttention(tid: string, why: 'done' | 'needs' | 'failed', stopped = fa
   lastNote.set(tid, now);
   const kips = t.projectId === KIP;
   const n = new Notification({
-    title: why === 'needs' ? 'Kip needs you' : team.as === 'team' ? (stopped ? 'Your team stopped' : why === 'failed' ? 'Your team stopped with an error' : 'Your team finished') : stopped ? 'Kip stopped' : why === 'failed' ? 'Kip stopped with an error' : kips ? 'Kip answered' : 'Kip finished',
+    title: why === 'needs' ? 'Kip needs you' : end === 'waiting' ? 'Kip waits for a limit' : team.as === 'team' ? (stopped ? 'Your team stopped' : why === 'failed' ? 'Your team stopped with an error' : 'Your team finished') : stopped ? 'Kip stopped' : why === 'failed' ? 'Kip stopped with an error' : kips ? 'Kip answered' : 'Kip finished',
     // Streamer mode: a toast is drawn over whatever is being shown, so it names no thread. Kip's own conversation is
     // named by its first message, which says nothing about this answer.
-    body: store.settings().screenShare || kips ? '' : team.as === 'team' ? `${t.title} · ${team.teammates} teammate${team.teammates === 1 ? '' : 's'}` : t.title,
+    body: end === 'waiting' && why !== 'needs' ? `${store.settings().screenShare ? '' : `${t.title} · `}until about ${whenAt(wait!.until)}` : store.settings().screenShare || kips ? '' : team.as === 'team' ? `${t.title} · ${team.teammates} teammate${team.teammates === 1 ? '' : 's'}` : t.title,
     silent: why === 'done',
   });
-  n.on('click', () => {
-    showWindow();
-    win?.webContents.send('app:select', tid);
-  });
+  n.on('click', () => openThread(tid));
   n.show();
 }
 
@@ -1208,10 +1548,7 @@ function tellSharing(): void {
 function notify(title: string, body: string, tid?: string): void {
   if (!Notification.isSupported()) return;
   const n = new Notification(store.settings().screenShare ? { title: 'Kip', body: 'Something needs a look.' } : { title, body });
-  n.on('click', () => {
-    showWindow();
-    if (tid) win?.webContents.send('app:select', tid);
-  });
+  n.on('click', () => (tid ? openThread(tid) : showWindow()));
   n.show();
 }
 
@@ -1535,6 +1872,43 @@ async function scopeDiffOf(tid: string, which: DiffScope, file: string, status: 
   return c?.from ? git.scopeDiff(cwd, c.from, c.to, file, status) : '';
 }
 
+/** Put one file back: to the last commit, or to the start of the last turn. */
+async function putBack(tid: string, which: DiffScope, file: string): Promise<git.GitResult> {
+  if (runner.isRunning(tid)) return { ok: false, message: 'Stop the agent before putting a file back.' };
+  const cwd = cwdOfThread(tid);
+  if (!cwd) return { ok: false, message: 'The folder is gone.' };
+  if (which !== 'uncommitted' && which !== 'turn') return { ok: false, message: 'Only uncommitted work and the last turn can be put back from here.' };
+  const snap = store.thread(tid)?.turnSnap;
+  if (which === 'turn' && !snap?.before) return { ok: false, message: 'No turn to go back to.' };
+  const r = await git.discard(cwd, String(file ?? ''), { from: which === 'turn' ? snap?.before : undefined, trash: (abs) => shell.trashItem(abs) });
+  // The Last turn view compares two kept snapshots: take the end one again, or the file would still be listed.
+  if (r.ok && which === 'turn' && snap?.after) {
+    const after = await git.snapshot(cwd).catch(() => null);
+    const cur = store.thread(tid)?.turnSnap;
+    if (after && cur && cur.before === snap.before) {
+      const m = store.updateThread(tid, { turnSnap: { ...cur, after } });
+      if (m) emit({ type: 'meta', threadId: tid, meta: { ...m } });
+    }
+  }
+  return r;
+}
+/** The pull request for a pushed branch, filled in: made at the host, or its page opened where that can't be done from here. */
+async function openPull(tid: string, cwd: string, draft: boolean): Promise<{ ok: boolean; message: string; made?: true }> {
+  const written = await Promise.race([runner.prText(tid).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 30_000))]);
+  // A thread started from an issue names it in the pull request, which links the two on the host.
+  const text = await issues.withMention(tid, cwd, written);
+  try {
+    const r = await prwatch.create(tid, text, draft);
+    void openExternal(r.pr.url);
+    return { ok: true, made: true, message: `${r.made ? `opened ${draft ? 'draft ' : ''}${prwatch.label(r.pr)}` : `${prwatch.label(r.pr)} was already open`}.` };
+  } catch (e) {
+    // No token, a host PR Watch does not know, or the host said no: the filled-in page still gets the person there.
+    const page = await git.pullRequestUrl(cwd, text ?? undefined);
+    if (page.ok && page.url) void openExternal(page.url);
+    return { ok: page.ok, message: `${(e as Error).message}${page.ok ? ' Opened the pull request page instead: press Create there.' : ''}` };
+  }
+}
+
 /** The thread an automation run happens in, with the automation's agent, model and mode. */
 async function automationThread(a: Automation): Promise<ThreadMeta> {
   const prov = store.provider(a.provider);
@@ -1586,31 +1960,6 @@ function presence(): void {
   else setPresence('working', n === 1 ? 'Agent working on code' : `${n} agents working on code`);
 }
 
-/** Search titles and messages across every thread. */
-function search(q: string): Array<{ tid: string; snippet: string }> {
-  const needle = q.trim().toLowerCase();
-  if (needle.length < 2) return [];
-  const out: Array<{ tid: string; snippet: string }> = [];
-  for (const t of store.threads()) {
-    if (t.title.toLowerCase().includes(needle)) {
-      out.push({ tid: t.id, snippet: '' });
-      continue;
-    }
-    for (const it of store.items(t.id)) {
-      const text = it.kind === 'user' || it.kind === 'text' ? it.text : '';
-      const i = text.toLowerCase().indexOf(needle);
-      if (i >= 0) {
-        out.push({ tid: t.id, snippet: text.slice(Math.max(0, i - 40), i + needle.length + 60).replace(/\s+/g, ' ') });
-        break;
-      }
-    }
-    if (out.length >= 40) break;
-  }
-  // A search reads every transcript: let go of the ones nobody has open.
-  store.evict();
-  return out;
-}
-
 /** The folder a thread works in. */
 const cwdOfThread = (tid: string): string | undefined => {
   const t = store.thread(tid);
@@ -1635,10 +1984,24 @@ function fileIn(cwd: string, ref: unknown): { abs: string; line?: number } | nul
 function threadView(tid: string): ThreadView | null {
   const meta = store.thread(tid);
   if (!meta) return null;
-  return { meta: { ...meta }, items: store.items(tid), running: runner.isRunning(tid) };
+  return { meta: { ...meta }, items: store.items(tid) as ThreadView['items'], running: runner.isRunning(tid) }; // the window's own copy
 }
 
+/** Stop a thread as the person who pressed it (set in registerIpc). */
+let haltByPerson: (tid: string) => Promise<void> = async () => undefined;
+/** Send a message as the person who typed it (set in registerIpc). */
+let typed: (tid: string, text: string, atts?: OutgoingAttachment[], how?: 'queue' | 'steer') => Promise<void> = async () => undefined;
+
+const ONLY_WINDOW = 'Do this in the app window.';
+const BIGGER = 'The user asked for a bigger model for this, and you are it. Read their last request again, look at what was done so far, and do what is still missing or wrong.';
 function registerIpc(): void {
+  ipcMain.on('app:booted', (e) => {
+    if (e.sender !== win?.webContents) return;
+    pageUp = true;
+    left = undefined;
+    for (const send of untold.splice(0)) send();
+  });
+  ipcMain.on('app:rest', (e, to: LeftOff | null) => void (e.sender === win?.webContents && rest(to)));
   ipcMain.handle('boot', async () => {
     // Awaited first, so what is read below is not old by the time it is sent.
     const phone = await phoneState();
@@ -1663,6 +2026,8 @@ function registerIpc(): void {
     phone,
     running: store.threads().filter((t) => runner.isRunning(t.id)).map((t) => t.id),
     keysPlain: secrets.plain(),
+    left,
+    leftViews: leftViews(),
     };
   });
 
@@ -1826,7 +2191,7 @@ function registerIpc(): void {
   });
   ipcMain.handle('free:save', (_e, id: string, s: FreeSourceSetting) => {
     if (!free.sourceOf(id)) return free.state();
-    free.savePicks(id, !!s.enabled, (s.models ?? []).map(String).filter(Boolean));
+    free.savePicks(id, !!s.enabled, (s.models ?? []).map(String).filter(Boolean), s.auto === true);
     settleDefault();
     pushProviders();
     return free.state();
@@ -1901,6 +2266,11 @@ function registerIpc(): void {
 
   // Desktop tools: the person hands the desktop to a thread, and takes it back, here and nowhere else.
   ipcMain.handle('plugins:status', () => plugins.status());
+  // What a plugin needs, fetched or opened on a press in Plugins, Set up: here and nowhere else.
+  packs.init({ push: (s) => win?.webContents.send('packs:state', s), changed: () => win?.webContents.send('settings:changed', store.settings()), log });
+  ipcMain.handle('packs:state', () => packs.state());
+  ipcMain.handle('packs:get', (_e, id: string) => packs.get(String(id)));
+  ipcMain.handle('packs:open', (_e, id: string) => packs.open(String(id)));
   // The Krypt Pay key: the window sends it once to be saved and is told only whether one is there.
   ipcMain.handle('kryptpay:state', () => kryptpay.state());
   // Krypt Bio: its key is saved only here, from the window; the window is told only whether one is saved.
@@ -1932,6 +2302,55 @@ function registerIpc(): void {
     return { meta: m ?? store.thread(t.id) ?? t, note, byModel, from: from.title };
   });
   ipcMain.handle('look:get', () => store.settings().look);
+  ipcMain.handle('myprofiles:do', (_e, raw: unknown) => {
+    const op = myprofiles.cleanOp(raw);
+    return op ? doProfile(op) : { settings: store.settings(), error: 'Kip did not understand that change to your profiles.' };
+  });
+  // The Undo button under what Kip changed.
+  ipcMain.handle('kiplook:undo', (_e, id: unknown) => (typeof id === 'number' ? kiplook.undo(id) : { ok: false, message: '' }));
+  ipcMain.handle('widgets:serve', (_e, code: unknown, hosts: unknown) => widgets.serve(code, hosts));
+  ipcMain.handle('myprofiles:export', async (_e, id: string) => {
+    const p = profilesOf(store.settings()).list.find((x) => x.id === id);
+    if (!p) return { ok: false, error: 'That profile is gone.' };
+    if (!win) return { ok: false };
+    const test = testEnv('KRYPT_PROFILE_SAVE_TEST');
+    const r = test
+      ? { canceled: false, filePath: test }
+      : await dialog.showSaveDialog(win, { title: 'Save this profile as a file', defaultPath: myprofiles.fileName(p), filters: [{ name: 'Kip Agent profile', extensions: ['kip-profile'] }] });
+    if (r.canceled || !r.filePath) return { ok: false };
+    try {
+      const { body, note } = await myprofiles.write(p, app.getVersion());
+      await fs.promises.writeFile(r.filePath, body);
+      return { ok: true, note };
+    } catch (e) {
+      return { ok: false, error: `Could not save the file: ${(e as Error).message}` };
+    }
+  });
+  ipcMain.handle('myprofiles:import', async () => {
+    if (!win) return {};
+    const test = testEnv('KRYPT_PROFILE_OPEN_TEST');
+    const r = test
+      ? { canceled: false, filePaths: [test] }
+      : await dialog.showOpenDialog(win, { title: 'Open a profile', properties: ['openFile'], filters: [{ name: 'Kip Agent profile', extensions: ['kip-profile', 'json'] }] });
+    if (r.canceled || !r.filePaths[0]) return {};
+    const got = await myprofiles.read(r.filePaths[0]);
+    if (typeof got === 'string') return { error: got };
+    const done = doProfile({ op: 'add', name: got.profile.name, from: got.profile });
+    return done.error ? { error: done.error } : { settings: done.settings, css: !!got.profile.css.text.trim(), note: got.note };
+  });
+  ipcMain.handle('backdrops:pick', async (_e, raw: unknown) => {
+    if (!win) return {};
+    const kind: backdrops.Kind = raw === 'image' || raw === 'video' ? raw : 'any';
+    const test = testEnv('KRYPT_BACKDROP_TEST');
+    const r = test
+      ? { canceled: false, filePaths: [test] }
+      : await dialog.showOpenDialog(win, { title: kind === 'image' ? 'Pick a picture' : kind === 'video' ? 'Pick a video' : 'Pick a picture or video', properties: ['openFile'], filters: [backdrops.FILTERS[kind]] });
+    return r.canceled || !r.filePaths[0] ? {} : backdrops.keepFile(r.filePaths[0], kind);
+  });
+  ipcMain.handle('backdrops:add', (_e, _name: string, bytes: unknown) =>
+    bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes)
+      ? backdrops.keepBytes(bytes instanceof ArrayBuffer ? Buffer.from(bytes) : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), 'image')
+      : { error: 'That is not a picture.' });
   ipcMain.handle('sharing:get', () => sharing.now());
   githubacct.whenFound(() => store.settings().screenShare && tellSharing());
   // A computer linked or an account signed in to while the mode is on: its name is hidden from then on.
@@ -1990,7 +2409,7 @@ function registerIpc(): void {
   ipcMain.handle('desktop:state', () => desktop.state());
   ipcMain.handle('desktop:arm', (_e, tid: string, windowId?: number) => desktop.arm(String(tid), typeof windowId === 'number' && Number.isFinite(windowId) ? windowId : undefined));
   ipcMain.handle('desktop:windows', () => desktop.windows().catch(() => []));
-  ipcMain.handle('desktop:release', () => desktop.release());
+  ipcMain.handle('desktop:release', () => desktop.takeBack());
   ipcMain.handle('desktop:watch', async () => {
     try {
       await desktop.watch();
@@ -2081,8 +2500,11 @@ function registerIpc(): void {
   ipcMain.handle('findings:clear', (_e, project: string) => findings.clear(String(project)));
   ipcMain.handle('journal:carryOn', (_e, tid: string) => carryOn(String(tid), true));
   ipcMain.handle('journal:dismiss', (_e, tid: string) => {
-    journal.seen(journal.interruptedOf(String(tid)));
+    const cut = journal.interruptedOf(String(tid));
+    journal.seen(cut);
     pushCutOff();
+    // Nobody carries it on now: a Kip job it belongs to would wait on it for good.
+    if (cut.length && !runner.isRunning(String(tid))) kipwork.onTurn(String(tid), 'failed', 'cut off when the app closed');
   });
   // The pairing code, for the person to paste into the extension: shown in the window only, made on first ask.
   ipcMain.handle('browser:pairCode', () => browser.pairCode());
@@ -2093,6 +2515,11 @@ function registerIpc(): void {
   ipcMain.handle('center:status', () => center.status());
   ipcMain.handle('overlays:work', () => overlaysWork());
   ipcMain.handle('center:find', (_e, q: string) => overview.find(q));
+  ipcMain.on('live:watch', (e, tids: unknown) => live.watch(e.sender, tids));
+  ipcMain.handle('live:get', () => live.get());
+  ipcMain.handle('live:show', () => live.open());
+  ipcMain.handle('live:pin', (_e, on: unknown) => live.pin(on === true));
+  ipcMain.handle('live:thread', (_e, tid: unknown) => (typeof tid === 'string' && store.thread(tid) ? openThread(tid) : showWindow()));
   ipcMain.handle('center:close', () => center.close());
   // From the Overlays page (Open it now) and the tray.
   ipcMain.handle('center:show', () => center.open());
@@ -2107,11 +2534,13 @@ function registerIpc(): void {
   // The eye buttons tuck away instead of turning off; a click on the small arrow left at the edge turns it back.
   ipcMain.handle('dock:tuck', (_e, on: boolean) => {
     const s = store.saveSettings({ dockTucked: !!on });
+    syncTray();
     dock.push();
     win?.webContents.send('settings:changed', s);
   });
   ipcMain.handle('island:tuck', (_e, on: boolean) => {
     const s = store.saveSettings({ islandTucked: !!on });
+    syncTray();
     island.push();
     float.push();
     center.push();
@@ -2139,6 +2568,8 @@ function registerIpc(): void {
     }
     const t = kipThread(!!fresh);
     await queue.submit(t.id, text, [], 'queue');
+    // What came of his jobs may wait in his queue, behind a turn that failed.
+    crew.heard(t.id);
     prompts.sent();
     return t.id;
   });
@@ -2151,7 +2582,12 @@ function registerIpc(): void {
   });
   ipcMain.handle('kip:stopJob', async (_e, id: string) => {
     const j = kipwork.stopJob(String(id));
-    for (const x of j?.tasks ?? []) if (x.status === 'working' && runner.isRunning(x.tid)) await runner.interrupt(x.tid);
+    for (const x of j?.tasks ?? []) {
+      if (x.status !== 'working' || !x.tid) continue;
+      personStops(x.tid, 'You stopped its job.', 'You stopped the job one of its threads works for.');
+      await crew.haltTeam(x.tid);
+      if (runner.isRunning(x.tid) || waits(store.thread(x.tid))) await runner.interrupt(x.tid);
+    }
     return kipwork.state();
   });
   ipcMain.handle('asks:all', () => overview.allAsks((tid) => runner.isRunning(tid)));
@@ -2182,7 +2618,10 @@ function registerIpc(): void {
     const c = store.connectors().find((x) => x.id === cid);
     if (!c) return { ok: false, message: 'Save the connector first.', signedIn: signedInIds() };
     const r = await oauth.signIn(c);
-    if (r.ok) runner.restartAll();
+    if (r.ok) {
+      mcpwait.changed([connectors.serverName(c)]);
+      runner.restartAll();
+    }
     showWindow();
     return { ...r, signedIn: signedInIds() };
   });
@@ -2203,9 +2642,7 @@ function registerIpc(): void {
   // The island's microphone, before there is anything to hear with: the setup is in the window.
   ipcMain.handle('voice:setup', () => {
     showWindow();
-    const go = (): void => win?.webContents.send('voice:setup');
-    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(go, 1500));
-    else go();
+    tellPage('voice:setup');
   });
   ipcMain.handle('voice:setKey', (_e, key: string | null) => {
     voice.setKey(key);
@@ -2341,7 +2778,10 @@ function registerIpc(): void {
     return store.keepScratch(String(pid), latest?.title ?? 'Scratch') ?? null;
   });
   ipcMain.handle('project:remove', async (_e, pid: string) => {
-    for (const t of store.threads().filter((t) => t.projectId === pid)) await removeThread(t.id);
+    const gone = store.threads().filter((t) => t.projectId === pid);
+    // Their turns in one go: one thread at a time is a pass over the whole journal for each.
+    journal.forgetAll(gone.map((t) => t.id));
+    for (const t of gone) await removeThread(t.id);
     store.removeProject(pid);
     findings.forgetProject(pid);
     // Its automations went with it: the URL listener and the window's list follow.
@@ -2412,7 +2852,14 @@ function registerIpc(): void {
       made = r.meta;
     }
     // A worktree thread takes the agent template too, before anything opens with the default tool list.
-    const t = made ?? store.createThread(pid);
+    let t = made ?? store.createThread(pid);
+    const sharedOut = pid === KIP ? null : spread.pick();
+    if (sharedOut) {
+      // Whether it starts on Auto goes by the AI it is on now.
+      store.updateThread(t.id, { auto: startsOnAuto(store.settings(), store.provider(sharedOut.provider)) || undefined });
+      t = setUpThread(t, sharedOut.provider, sharedOut.model, t.mode);
+      bus.notice(t.id, 'info', sharedOut.why);
+    }
     if (templateId && pid !== KIP) {
       const note = await templates.apply(t.id, String(templateId));
       if (note) bus.notice(t.id, 'info', note);
@@ -2576,6 +3023,9 @@ function registerIpc(): void {
     runner.forgetThread(tid);
     journal.forget(tid);
     kipwork.forget(tid);
+    crew.forget(tid);
+    stops.delete(tid);
+    movedOn.delete(tid);
     unattended.delete(tid);
     unwatched.delete(tid);
     attachments.removeThread(tid);
@@ -2646,7 +3096,8 @@ function registerIpc(): void {
     if (r.meta) runner.warm(r.meta.id);
     return r;
   });
-  ipcMain.handle('threads:search', (_e, q: string) => search(q));
+  ipcMain.handle('threads:search', (_e, q: string) => search.search(q));
+  ipcMain.on('threads:searchReady', search.ready);
   ipcMain.handle('thread:pin', (_e, tid: string, pinned: boolean) => {
     const m = store.updateThread(tid, { pinned });
     dock.push();
@@ -2729,6 +3180,7 @@ function registerIpc(): void {
   ipcMain.handle('thread:rename', (_e, tid: string, title: string) => store.thread(tid)?.projectId === KIP ? store.thread(tid) : store.updateThread(tid, { title: title.trim().slice(0, 120) || 'Untitled' }));
   ipcMain.handle('thread:load', (_e, tid: string) => threadView(tid));
   ipcMain.handle('project:runs', (_e, tid: string) => askProjectRuns([store.thread(tid)], tid));
+  typed = sendTyped;
   async function sendTyped(tid: string, text: string, atts?: OutgoingAttachment[], how?: 'queue' | 'steer'): Promise<void> {
     // Asked once the message is in the thread, before the agent opens (askWhenIn above).
     const first = !runner.isRunning(tid);
@@ -2741,19 +3193,61 @@ function registerIpc(): void {
     setTimeout(() => instrTell(tid), 1200);
     try {
       await queue.submit(tid, text, atts ?? [], how === 'steer' || how === 'queue' ? how : store.settings().followUp);
+      // After it: what its team had to hold back goes behind the person's own words.
+      crew.heard(tid);
       if (text.trim() || atts?.length) prompts.sent();
     } finally {
       // Not one that queued behind this one: its question may still be to come.
       if (first) askWhenIn.delete(tid);
     }
   }
+  // The person types in a thread: its agent opens while they write (runner.ahead). Only for what is typed in the main window.
+  ipcMain.on('thread:typing', (e, tid: unknown) => {
+    if (typeof tid === 'string' && e.sender === win?.webContents) runner.ahead(tid);
+  });
   ipcMain.handle('thread:send', (_e, tid: string, text: string, atts?: OutgoingAttachment[], how?: 'queue' | 'steer') => sendTyped(tid, text, atts, how));
-  ipcMain.handle('thread:cancelWait', (_e, tid: string) => runner.cancelWait(tid, true));
+  // Stop, for a thread that is not running: without the rest a teammate's next answer would start it again.
+  ipcMain.handle('thread:cancelWait', (_e, tid: string) => {
+    personStops(tid, 'You stopped it.', 'You stopped one of its threads.');
+    runner.cancelWait(tid, true);
+  });
+  // Which AI a thread carries on with: only the person's press in the main window says so.
+  const inWindow = (e: Electron.IpcMainInvokeEvent): boolean => e.sender === win?.webContents;
+  ipcMain.handle('share:choices', (e) => (inWindow(e) ? spread.choices() : []));
+  ipcMain.handle('thread:moveChoices', (e, tid: string) => (inWindow(e) ? runner.moveChoices(String(tid)) : []));
+  ipcMain.handle('thread:moveOn', (e, tid: string, key: string) => {
+    if (!inWindow(e)) return ONLY_WINDOW;
+    crew.cleared(String(tid));
+    return runner.moveOn(String(tid), String(key));
+  });
+  ipcMain.handle('thread:carryOn', (e, tid: string) => {
+    if (!inWindow(e)) return ONLY_WINDOW;
+    crew.cleared(String(tid));
+    return runner.carryOnNow(String(tid));
+  });
+  ipcMain.handle('thread:goBack', (e, tid: string) => (inWindow(e) ? runner.goBack(String(tid)) : ONLY_WINDOW));
+  ipcMain.handle('thread:bigger', async (e, raw: string) => {
+    if (!inWindow(e)) return ONLY_WINDOW;
+    const tid = String(raw);
+    const no = route.bigger(tid);
+    if (no) return no;
+    handsOn(tid);
+    crew.cleared(tid);
+    try {
+      if (store.thread(tid)?.settledAt) await settle.unsettle(tid);
+      // Idle: at once, past a paused queue. The person pressed for this one, not for what waits there.
+      if (runner.isRunning(tid)) await queue.submit(tid, BIGGER, [], 'queue', true);
+      else await runner.send(tid, BIGGER, [], { machine: true });
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  });
   ipcMain.handle('queue:update', (_e, tid: string, id: string, text: string) => queue.update(tid, id, text));
   ipcMain.handle('queue:editing', (_e, tid: string, id: string | null) => queue.editing(String(tid), typeof id === 'string' ? id : null));
   ipcMain.handle('queue:remove', (_e, tid: string, id: string) => queue.remove(tid, id));
-  ipcMain.handle('queue:steer', (_e, tid: string, id: string) => queue.steerNow(tid, id));
-  ipcMain.handle('queue:resume', (_e, tid: string) => queue.resume(tid));
+  ipcMain.handle('queue:steer', (_e, tid: string, id: string) => steerNow(tid, id));
+  ipcMain.handle('queue:resume', (_e, tid: string) => resumeQueue(tid));
   ipcMain.handle('thread:side', async (_e, tid: string) => {
     try {
       return { meta: await runner.side(tid), error: null };
@@ -2815,31 +3309,36 @@ function registerIpc(): void {
   ipcMain.handle('agents:closeIdle', () => runner.closeIdle());
   ipcMain.handle('agents:close', (_e, tid: string) => (typeof tid === 'string' ? runner.closeOne(tid) : false));
   ipcMain.handle('agents:lowMem', () => runner.lowMem());
-  ipcMain.handle('thread:interrupt', (_e, tid: string) => {
+  const halt = (tid: string): Promise<void> => {
     // Stop means stop: the goal waits until the person carries on.
-    goal.pause(tid, 'You stopped it.');
+    personStops(tid, 'You stopped it.', 'You stopped one of its threads.');
     verify.stop(tid);
-    reping.onStop(tid, 'You stopped one of its threads.');
     desktop.release('The person stopped the thread.', tid);
     automations.byPerson(tid);
     return runner.interrupt(tid);
-  });
-  // A thread's goal. Only the window sets one: its check is a command.
-  ipcMain.handle('goal:set', async (_e, tid: string, g: { text: string; check?: string; attempts?: number }) => {
+  };
+  haltByPerson = halt;
+  ipcMain.handle('thread:interrupt', (_e, tid: string) => halt(tid));
+  // A thread's goal. Only the person sets one, here or at their terminal: its check is a command.
+  const setGoal = async (tid: string, g: { text: string; check?: string; attempts?: number }): Promise<string | null> => {
     if (!runner.isRunning(tid)) await askBefore([store.thread(tid)]);
     handsOn(tid);
+    crew.cleared(tid);
     const no = await goal.set(tid, g);
     // The person started it: a queue they had paused would hold the goal's own message forever.
     if (!no) queue.resume(tid);
     return no;
-  });
+  };
+  ipcMain.handle('goal:set', (_e, tid: string, g: { text: string; check?: string; attempts?: number }) => setGoal(tid, g));
   ipcMain.handle('goal:pause', (_e, tid: string) => goal.pause(tid));
-  ipcMain.handle('goal:resume', async (_e, tid: string) => {
+  const resumeGoal = async (tid: string): Promise<string | null> => {
     handsOn(tid);
+    crew.cleared(tid);
     const no = await goal.resume(tid);
     if (!no) queue.resume(tid);
     return no;
-  });
+  };
+  ipcMain.handle('goal:resume', (_e, tid: string) => resumeGoal(tid));
   // A project's checks. Only the window sets them: each is a command.
   const folderOf = (pid: string): string | undefined => store.project(pid)?.path;
   ipcMain.handle('checks:get', (_e, pid: string) => ({ now: store.settings().checks?.[String(pid)] ?? null, found: folderOf(String(pid)) ? verify.detect(folderOf(String(pid))!) : [] }));
@@ -2985,12 +3484,23 @@ function registerIpc(): void {
   ipcMain.handle('git:scope', (_e, tid: string, which: DiffScope) => scopeOf(tid, which));
   ipcMain.handle('git:scopeDiff', (_e, tid: string, which: DiffScope, file: string, status: string) => scopeDiffOf(tid, which, file, status));
   // Review changes: a read-only second look, whose findings come back as comments on the diff.
-  ipcMain.handle('review:start', async (_e, tid: string, which: DiffScope) => {
+  const startReview = async (tid: string, which: DiffScope): Promise<Awaited<ReturnType<typeof review.start>>> => {
     // The reviewer may be on another agent than the thread (reviewer below picks the same way).
     const t = store.thread(tid);
     const other = store.settings().review?.model ? pickedProvider(store.settings().review!.model!) : undefined;
     if (t) await askBefore([{ ...t, provider: other && store.provider(other)?.enabled ? other : t.provider }]);
     return review.start(tid, which === 'turn' || which === 'branch' ? which : 'uncommitted');
+  };
+  ipcMain.handle('review:start', (_e, tid: string, which: DiffScope) => startReview(tid, which));
+  cliwork.init({
+    setGoal,
+    resumeGoal,
+    review: startReview,
+    compare: (tid, text, picks) => compareThreads(tid, text, picks, []),
+    say: (tid, text) => typed(tid, text),
+    run: (aid) => runByHand(aid, 'manual'),
+    moved: pushAutomations,
+    remove: removeThread,
   });
   const noFolder = { ok: false, message: 'The folder is gone.' };
   ipcMain.handle('git:branches', (_e, tid: string) => {
@@ -3008,26 +3518,8 @@ function registerIpc(): void {
     const cwd = cwdOfThread(tid);
     return cwd ? git.commit(cwd, String(message ?? ''), pickedFiles(files)) : noFolder;
   });
-  // Put one file back, from the window only: to the last commit (Uncommitted) or to the start of the last turn.
-  ipcMain.handle('git:discard', async (_e, tid: string, which: DiffScope, file: string) => {
-    if (runner.isRunning(tid)) return { ok: false, message: 'Stop the agent before putting a file back.' };
-    const cwd = cwdOfThread(tid);
-    if (!cwd) return noFolder;
-    if (which !== 'uncommitted' && which !== 'turn') return { ok: false, message: 'Only uncommitted work and the last turn can be put back from here.' };
-    const snap = store.thread(tid)?.turnSnap;
-    if (which === 'turn' && !snap?.before) return { ok: false, message: 'No turn to go back to.' };
-    const r = await git.discard(cwd, String(file ?? ''), { from: which === 'turn' ? snap?.before : undefined, trash: (abs) => shell.trashItem(abs) });
-    // The Last turn view compares two kept snapshots: take the end one again, or the file would still be listed.
-    if (r.ok && which === 'turn' && snap?.after) {
-      const after = await git.snapshot(cwd).catch(() => null);
-      const cur = store.thread(tid)?.turnSnap;
-      if (after && cur && cur.before === snap.before) {
-        const m = store.updateThread(tid, { turnSnap: { ...cur, after } });
-        if (m) emit({ type: 'meta', threadId: tid, meta: { ...m } });
-      }
-    }
-    return r;
-  });
+  // Put one file back, asked by the person here or in their terminal: to the last commit (Uncommitted) or to the start of the last turn.
+  ipcMain.handle('git:discard', (_e, tid: string, which: DiffScope, file: string) => putBack(tid, which, file));
   ipcMain.handle('git:init', (_e, tid: string) => {
     const cwd = cwdOfThread(tid);
     return cwd ? git.init(cwd) : noFolder;
@@ -3070,19 +3562,8 @@ function registerIpc(): void {
     const p = await git.push(cwd);
     if (!p.ok) return { ok: false, message: `${did.length ? 'Committed, but the push failed' : 'Push failed'}: ${p.message}` };
     did.push('pushed');
-    const written = await Promise.race([runner.prText(tid).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 30_000))]);
-    // A thread started from an issue names it in the pull request, which links the two on the host.
-    const text = await issues.withMention(tid, cwd, written);
-    try {
-      const r = await prwatch.create(tid, text, !!draft);
-      void openExternal(r.pr.url);
-      return { ok: true, message: `${did.join(', ')}, ${r.made ? `opened ${draft ? 'draft ' : ''}${prwatch.label(r.pr)}` : `${prwatch.label(r.pr)} was already open`}.`.replace(/^./, (c) => c.toUpperCase()) };
-    } catch (e) {
-      // No token, a host PR Watch does not know, or the host said no: the filled-in page still gets the person there.
-      const page = await git.pullRequestUrl(cwd, text ?? undefined);
-      if (page.ok && page.url) void openExternal(page.url);
-      return { ok: page.ok, message: `${did.join(', ')}. ${(e as Error).message}${page.ok ? ' Opened the pull request page instead: press Create there.' : ''}`.replace(/^./, (c) => c.toUpperCase()) };
-    }
+    const r = await openPull(tid, cwd, !!draft);
+    return { ok: r.ok, message: `${did.join(', ')}${r.made ? ', ' : '. '}${r.message}`.replace(/^./, (c) => c.toUpperCase()) };
   });
   ipcMain.handle('git:message', async (_e, tid: string, files?: string[]) => {
     try {
@@ -3268,10 +3749,11 @@ function registerIpc(): void {
     if (r.canceled || !r.filePath) return null;
     return writePicked(r.filePath, img.toPNG());
   });
-  ipcMain.handle('logs:export', async (e, note: unknown) => {
+  ipcMain.handle('logs:export', async (e, note: unknown, added: unknown) => {
     if (!win || e.sender !== win.webContents) return null;
+    const files = applog.reportFiles(added);
     const s = store.settings();
-    const on = PLUGINS.filter((p) => { const v = (s as unknown as Record<string, unknown>)[p.setting]; return v && v !== 'off'; }).map((p) => p.id);
+    const on = PLUGINS.filter((p) => { if (p.setting === 'github') return githubacct.on(); const v = (s as unknown as Record<string, unknown>)[p.setting]; return v && v !== 'off'; }).map((p) => p.id);
     const about = [
       `Version ${app.getVersion()}${app.isPackaged ? '' : ' (development build)'}, ${process.platform} ${os.release()} ${process.arch}, Electron ${process.versions.electron}.`,
       `Way of using it: ${s.experience ?? 'advanced'}. Projects: ${store.projects().length}. Threads: ${store.threads().length}.`,
@@ -3284,7 +3766,7 @@ function registerIpc(): void {
     const r = dir ? { canceled: false, filePath: path.join(dir, name) } : await dialog.showSaveDialog(win, { title: 'Export logs', defaultPath: name, filters: [{ name: 'Zip', extensions: ['zip'] }] });
     if (r.canceled || !r.filePath) return null;
     const { results, find } = scan.state();
-    const parts = { note: typeof note === 'string' ? note.slice(0, 5000) : '', about, settings: s, scans: { tuned: s.tuned ?? {}, results, find }, clean: (t: string) => secretguard.scrubText(t).text };
+    const parts = { note: typeof note === 'string' ? note.slice(0, 5000) : '', files, about, settings: s, scans: { tuned: s.tuned ?? {}, results, find }, clean: (t: string) => secretguard.scrubText(t).text };
     fs.writeFileSync(r.filePath, zip(applog.bundle(parts)));
     lastExport = r.filePath;
     return r.filePath;
@@ -3379,21 +3861,15 @@ function registerIpc(): void {
     const hadBio = kryptbio.on();
     const hadHubs = HUBS.map((h) => h.signature()).join('\n\n');
     if ('hooks' in patch) patch.hooks = hooks.clean(patch.hooks);
-    // A look may have been pasted from someone else: only known colours and choices are kept.
-    if ('look' in patch) patch.look = cleanLook(patch.look);
-    const s = store.saveSettings(patch);
-    if ('look' in patch) {
-      setZoom();
-      island.window()?.webContents.send('look:changed', s.look);
-      dock.window()?.webContents.send('look:changed', s.look);
-      float.window()?.webContents.send('look:changed', s.look);
-      center.window()?.webContents.send('look:changed', s.look);
-    }
+    // The look, home screens, layout and own CSS may have been pasted from someone else: each is cleaned, and goes into
+    // the profile in use too. The list of profiles changes only through myprofiles:do.
+    const s = store.saveSettings(keepLive(store.settings(), patch));
+    if ('look' in patch) lookChanged(s);
     if ('screenShare' in patch || 'shareMoney' in patch || 'shareWords' in patch) tellSharing();
     if (before && !s.discordPresence) stopDiscordPresence();
     if (!before && s.discordPresence) startPresence();
     if ('openAtLogin' in patch) syncLogin();
-    if ('cli' in patch) cli.sync();
+    if ('cli' in patch) cli.switched();
     if ('hookPort' in patch) automations.syncHooks();
     // The sandbox is part of how a session starts: idle sessions reopen (and resume) with the new setting.
     if ('sandbox' in patch) runner.restartAll();
@@ -3404,6 +3880,8 @@ function registerIpc(): void {
       if (s.findings) findings.warm();
       runner.restartAll();
     }
+    // Whether unattended work waits for what is out hangs on these two.
+    if ('breaker' in patch || 'failover' in patch) pushLimits();
     if ('spendCap' in patch) {
       pushLimits();
       armCapTimer();
@@ -3484,10 +3962,11 @@ function registerIpc(): void {
       vphone.warm();
       runner.restartAll();
     }
-    if ('desktopTools' in patch) {
+    // A Token use preset counts too: Saver leaves these tools out. A thread on a preset of its own goes by desktopSaver alone.
+    if ('desktopTools' in patch || 'desktopSaver' in patch || hadDesktop !== desktop.mounted()) {
       desktop.recheck();
       // Between Look and Act the tools are the same: nothing to reopen.
-      if (hadDesktop !== desktop.mounted()) {
+      if (hadDesktop !== desktop.mounted() || 'desktopSaver' in patch) {
         desktop.warm();
         runner.restartAll();
       }
@@ -3620,7 +4099,9 @@ function registerIpc(): void {
       const n = list.find((c) => c.id === old.id);
       if (!n || n.url !== old.url || n.auth !== old.auth || n.oauthClient?.id !== old.oauthClient?.id) oauth.forget(old.id);
     }
+    const was = new Map(store.connectors().map((c) => [c.id, JSON.stringify(c)]));
     const saved = store.saveConnectors(list);
+    mcpwait.changed(saved.filter((c) => was.get(c.id) !== JSON.stringify(c)).map(connectors.serverName));
     runner.restartAll();
     return saved;
   });
@@ -3676,7 +4157,7 @@ function startPresence(): void {
     {
       tool: 'Kip Agent',
       pitch: 'free desktop coding agent',
-      toolButton: { label: 'Free Tools', url: 'https://krypt.cc/tools' },
+      toolButton: { label: 'Kip Agent', url: 'https://krypt.cc/kip' },
       idle: 'Free desktop coding agent',
     },
     log,
@@ -3687,6 +4168,8 @@ app.whenReady().then(async () => {
   applog.init();
   // index.json or secrets.json held by another program (a backup tool, an indexer): wait a little, then say so and quit.
   // Never go on with an empty index, which the first save would write over the real one.
+  // A missing index gives fresh settings, which name no pictures: that is no reason to delete them (sweep below).
+  const hadIndex = fs.existsSync(path.join(app.getPath('userData'), 'data', 'index.json'));
   for (let i = 0; ; i++) {
     try {
       store.load();
@@ -3719,6 +4202,9 @@ app.whenReady().then(async () => {
     }
   }
   secrets.seal();
+  if (process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin) startHidden = true;
+  // Only where there is a tray to open it from. Not under a debugging port: a test drives the page, so it needs one.
+  quiet = startHidden && !asked && hadIndex && store.settings().keepInTray && !app.commandLine.hasSwitch('remote-debugging-port') && !testEnv('KRYPT_STAY_HIDDEN');
   // Before any thread can run: turns left running by the last close are marked cut off.
   await journal.init({
     thread: (tid) => {
@@ -3732,31 +4218,27 @@ app.whenReady().then(async () => {
   void snapCut();
   projectfile.settleSetups();
   findings.init();
-  if (store.settings().findings) findings.warm();
+  search.init((msg) => log('warn', msg));
+  if (store.settings().findings) whenOpened(findings.warm);
   profiles.init({ harden: hardenPreview });
   // Before any thread starts: free-model threads need the router's address.
-  await free.init({ changed: pushFree, tell: notify, also: () => freefind.maybe(), doing: (tid, what, chars, model) => void (store.thread(tid) && bus.doing(tid, what, chars, model)) });
+  await free.init({ later: whenOpened, changed: pushFree, tell: notify, also: () => freefind.maybe(), doing: (tid, what, chars, model) => void (store.thread(tid) && bus.doing(tid, what, chars, model)) });
   free.setDescriber(runner.describePicture);
+  nativeTheme.on('updated', setTone);
   attachments.handleScheme();
+  widgets.handleScheme();
+  if (hadIndex) whenOpened(() => backdrops.sweep(filesUsed(profilesOf(store.settings()).list)).then((n) => n && log('info', `deleted ${n} pictures and videos no profile uses`)));
   terminal.init((channel, ...args) => win?.webContents.send(channel, ...args));
+  // Not limitList: asked before every message on Auto, and that one also reads 30 days of usage and may start a plan read.
+  const headroom = (): LimitInfo[] => {
+    // Tests: a plan reading without a Claude subscription (development builds only).
+    const fake = testEnv('KRYPT_PLAN_USE');
+    const plan: LimitInfo[] = fake ? [{ status: Number(fake) >= 1 ? 'rejected' : 'allowed', type: 'five_hour', utilization: Math.min(1, Number(fake)), at: Date.now() }] : [...limits.values()];
+    return [...plan, ...agentlimits.rows()];
+  };
+  spread.init({ rows: headroom });
   route.init({
-    // The newest reading per plan window that hasn't reset yet.
-    claudeUse: () => {
-      // Tests: a plan reading without a Claude subscription (development builds only).
-      const fake = testEnv('KRYPT_PLAN_USE');
-      if (fake) return { use: Number(fake), rejected: Number(fake) >= 1 };
-      let use = 0;
-      let rejected = false;
-      for (const l of limits.values()) {
-        const resets = l.resetsAt ? l.resetsAt * (l.resetsAt < 1e12 ? 1000 : 1) : 0;
-        if (resets && resets < Date.now()) continue;
-        // A weekly window for one model (Fable) binds only that model, not the whole plan.
-        if (/^seven_day_(model:|opus$|sonnet$)/.test(l.type ?? '')) continue;
-        if (l.status === 'rejected') rejected = true;
-        if (l.utilization != null) use = Math.max(use, l.utilization > 1 ? l.utilization / 100 : l.utilization);
-      }
-      return { use, rejected };
-    },
+    rows: headroom,
     judge: (tid, system, prompt) => runner.small(tid, system, prompt, true),
     log,
   });
@@ -3783,9 +4265,13 @@ app.whenReady().then(async () => {
       return setUpThread(t, use.id, use.model, 'plan');
     },
     send: (tid, text) => queue.submit(tid, text, [], 'queue'),
-    push: (parent, r) => win?.webContents.send('review:done', parent, r),
-    proof: (tid, results, note) => win?.webContents.send('review:proof', tid, results, note),
-    changed: () => win?.webContents.send('review:live', store.threads().filter((t) => review.reviewing(t.id)).map((t) => t.id)),
+    push: (parent, r) => {
+      cliwork.reviewed(parent, r);
+      // The page keeps what a review found: with none loaded it waits for the next one.
+      tellPage('review:done', parent, r);
+    },
+    proof: (tid, results, note) => tellPage('review:proof', tid, results, note),
+    changed: () => tellPage('review:live', store.threads().filter((t) => review.reviewing(t.id)).map((t) => t.id)),
   });
   reping.init({
     capped: capWhy,
@@ -3822,7 +4308,7 @@ app.whenReady().then(async () => {
     push: (list) => win?.webContents.send('repings:changed', list),
     log,
   });
-  goal.init({ capped: capWhy, cwdOf: (tid) => cwdOfThread(tid) ?? null, send: (tid, text, machine) => queue.submit(tid, text, [], 'queue', machine, true), inRun: (tid) => automations.inRun(tid) });
+  goal.init({ capped: capWhy, busy: (tid) => crew.busy(tid), cwdOf: (tid) => cwdOfThread(tid) ?? null, send: (tid, text, machine) => queue.submit(tid, text, [], 'queue', machine, true), inRun: (tid) => automations.inRun(tid) });
   verify.init({
     capped: capWhy,
     cwdOf: (tid) => cwdOfThread(tid) ?? null,
@@ -3851,11 +4337,11 @@ app.whenReady().then(async () => {
     pushProviders();
   };
   acp.onListed((pid, a) => agentmodels.seen(pid, a, modelsTold));
-  setTimeout(learnPrices, 8000).unref?.();
+  whenOpened(() => setTimeout(learnPrices, 8000).unref?.());
   // Agents that were on before the model menu listed agents' models: each is asked once what it has, one at a time,
   // a while after start. It is the look Test takes (an empty session, no message, nothing spent). An agent that
   // does not answer is not asked again by the app; Test and its first thread still bring the list.
-  setTimeout(() => {
+  whenOpened(() => setTimeout(() => {
     void (async () => {
       for (const p of store.providers()) {
         const asked = store.settings().agentModelsAsked ?? [];
@@ -3864,13 +4350,31 @@ app.whenReady().then(async () => {
         await acp.test(p.id).catch(() => undefined);
       }
     })();
-  }, 30_000).unref?.();
+  }, 30_000).unref?.());
   acp.onOptions((pid, a) => {
     const tell = (): void => void win?.webContents.send('settings:changed', store.settings());
     if (route.learn(pid, a, tell)) tell();
     // Its model list, for the model menu.
     agentmodels.seen(pid, a, modelsTold);
   });
+  clash.init({
+    on: () => store.settings().fileGuard !== false,
+    folder: (tid) => {
+      const t = store.thread(tid);
+      return !t || t.projectId === KIP || t.side || t.reviewOf || scan.owns(tid) ? null : (runner.cwdOf(t) ?? null);
+    },
+    title: (tid) => store.thread(tid)?.title,
+    notice: bus.notice,
+    held: (tid, text) => bus.did(tid, 'clash', text),
+    // A teammate's lead and a run's own check hear of it instead.
+    tell: (tid, text) => {
+      if (store.thread(tid) && !store.thread(tid)!.crew && !automations.inRun(tid)) void queue.submit(tid, text, [], 'queue', true, true);
+    },
+    look: livefiles.look,
+    record: journal.changed,
+  });
+  acp.onHeld((tid, why) => (store.thread(tid) ? runner.steer(tid, `[${why}]`, [], true) : undefined));
+  bus.onTool((tid, it, was) => clash.onTool(tid, it, was, store.provider(store.thread(tid)?.provider ?? 'claude')?.kind === 'acp'));
   bus.onToolDone((tid, tool, input, files) => {
     if (store.provider(store.thread(tid)?.provider ?? 'claude')?.kind === 'acp') void hooks.afterTool(tid, tool, input, undefined, false, files);
   });
@@ -3921,11 +4425,16 @@ app.whenReady().then(async () => {
     onLimits,
     onRunning: (tid, on) => {
       kryptbio.poke();
+      clash.running(tid, on);
       // Once it has settled: a turn that just ended may still count as running here.
       setImmediate(awake.check);
       if (scan.owns(tid)) return void scan.onRunning(tid, on);
       automations.onRunning(tid, on);
       turnSnap(tid, on);
+      if (on) {
+        stops.delete(tid);
+        takenUp(tid);
+      }
       // A new turn is changing the files the checks read.
       if (on) verify.stop(tid);
       if (!on) queue.onIdle(tid);
@@ -3938,7 +4447,7 @@ app.whenReady().then(async () => {
     isRunning: (tid) => runner.isRunning(tid),
     unsettle: async (tid) => void (await settle.unsettle(tid)),
     // onAttention heard the failure before the queue was paused, and a Kip job waits while more is queued: tell it now.
-    paused: (tid) => kipwork.onTurn(tid, false),
+    paused: (tid) => kipwork.onTurn(tid, endOf(false, store.thread(tid)?.wait, false), whyEnded(tid)),
   });
   settle.init({
     restored: async (tid) => {
@@ -3953,7 +4462,7 @@ app.whenReady().then(async () => {
     teardown: teardownWorktree,
     trash: (abs) => shell.trashItem(abs),
     log,
-    waiting: (tid) => store.items(tid).some((i) => (i.kind === 'approval' || i.kind === 'question' || i.kind === 'plan' || i.kind === 'checkpoint' || i.kind === 'handover' || i.kind === 'secret') && i.status === 'pending'),
+    waiting: (tid) => store.mayWait(tid) && store.items(tid).some((i) => (i.kind === 'approval' || i.kind === 'question' || i.kind === 'plan' || i.kind === 'checkpoint' || i.kind === 'handover' || i.kind === 'secret') && i.status === 'pending'),
   });
   prwatch.init({
     capped: capWhy,
@@ -3963,7 +4472,7 @@ app.whenReady().then(async () => {
       if (byPerson) {
         handsOn(tid);
         prompts.sent();
-        return queue.submit(tid, text, [], 'queue');
+        return queue.submit(tid, text, [], 'queue').then(() => crew.heard(tid));
       }
       if (!runner.isRunning(tid)) watchUnattended(tid, false);
       return queue.submit(tid, text, [], 'queue', true, true);
@@ -3987,13 +4496,15 @@ app.whenReady().then(async () => {
     title: (tid) => store.thread(tid)?.title,
   });
   registerIpc();
-  if (process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin) startHidden = true;
-  if (asked) startHidden = false;
+  if (asked) {
+    startHidden = false;
+    opened();
+  }
   // Without this Electron adds its own menu, whose shortcuts work even unseen: Ctrl+R drops every unsent message, Ctrl+W
   // closes the app. A Mac needs one for Cmd+C, Cmd+V and Cmd+Q. Development builds keep it for reload and the tools.
   if (app.isPackaged) Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
   started = true;
-  createWindow(!startHidden);
+  if (!quiet) createWindow(!startHidden);
   memory.init(onMemory);
   brain.init(() => win?.webContents.send('brain:changed'));
   routes.init(() => win?.webContents.send('brain:changed'));
@@ -4006,10 +4517,10 @@ app.whenReady().then(async () => {
     changed: () => win?.webContents.send('brain:changed'),
   });
   // Say once when a model goes out, so skipped automation runs aren't a surprise.
-  let outKeys = '';
+  let outKeys: string[] = [];
   loadLimits();
   // What was out before the restart was said then: only a model that goes out from here on is new.
-  outKeys = breaker.list().map((b) => b.key).sort().join(',');
+  outKeys = breaker.list().map((b) => b.key);
   // The plan's windows as they are now, once the window has settled (a Claude Code process with no prompt: no model call).
   // Not known to be signed in: that is looked at first, and with no Claude here nothing more is read.
   // Left on an AI that is turned off, by a version that did not move it.
@@ -4019,23 +4530,29 @@ app.whenReady().then(async () => {
     win?.webContents.send('settings:changed', store.settings());
     if (!store.settings().claudeOut) void refreshPlan(true);
   });
-  setTimeout(() => void (store.settings().claudeOut === false ? refreshPlan(true) : runner.account().then(() => refreshPlan(true))), 20_000);
-  setTimeout(() => void refreshAgents(), 3_000);
+  whenOpened(() => setTimeout(() => void (store.settings().claudeOut === false ? refreshPlan(true) : runner.account().then(() => refreshPlan(true))), 20_000));
+  whenOpened(() => setTimeout(() => void refreshAgents(), 3_000));
   // New models on every agent and server: after the plan's first read, then once a day (newmodels.ts). No model call.
-  setTimeout(() => void checkModels(), 90_000);
-  setInterval(() => void checkModels(), 6 * 3600_000).unref();
+  whenOpened(() => {
+    setTimeout(() => void checkModels(), 90_000);
+    setInterval(() => void checkModels(), 6 * 3600_000).unref();
+  });
   watchLimits();
   // Not for a thread that waits on the person, a limit's reset or a schedule: that could be hours of a laptop awake for nothing.
+  tidy.start(() => automations.checkRunning() || store.threads().some((t) => runner.isRunning(t.id)));
   awake.start(() => automations.checkRunning() || store.threads().some((t) => runner.isRunning(t.id) && overview.stateOf(t.id, true).status === 'working'));
   breaker.init(() => {
     pushLimits();
-    const list = breaker.list();
-    const keys = list.map((b) => b.key).sort().join(',');
-    const fresh = list.find((b) => !outKeys.split(',').includes(b.key));
-    outKeys = keys;
-    if (fresh) notify('Out of quota', `${runner.modelLabel(fresh.key.includes('::') ? fresh.key : `${fresh.key}::`).trim() || fresh.key} is out (${fresh.why}) until about ${breaker.until(fresh)}. Unattended work waits; your own messages still go.`);
+    // Only what unattended work really waits for: a short rest between requests, or a model with a backup, is no news.
+    const list = breaker.list().filter((b) => {
+      const [pid, ...model] = b.key.split('::');
+      return b.until - Date.now() > 10 * 60_000 && !!breaker.blocked(pid, model.join('::'));
+    });
+    const fresh = list.find((b) => !outKeys.includes(b.key));
+    // One said before stays said while it is out at all, however little of it is left.
+    outKeys = breaker.list().map((b) => b.key).filter((k) => outKeys.includes(k) || list.some((b) => b.key === k));
+    if (fresh) notify('Out of quota', `${runner.modelLabel(fresh.key.includes('::') ? fresh.key : `${fresh.key}::`).trim() || fresh.key} is out (${outWords(fresh)}) until about ${whenAt(fresh.until)}. Unattended work waits; your own messages still go.`);
   });
-  runner.rearmWaits();
   speechmodel.init({ push: (s) => win?.webContents.send('speech:state', s), log });
   plates.init({ log });
   parakeet.init({ log });
@@ -4066,8 +4583,9 @@ app.whenReady().then(async () => {
       // A teammate stopped at its limit is over: its lead is told, or it would wait on it for good.
       // The same for a thread of a Kip job: the job would never finish.
       if (!go) {
-        crew.onTurn(tid, false);
-        kipwork.onTurn(tid, false);
+        const why = 'the person stopped it at its limit';
+        crew.onTurn(tid, 'failed', why);
+        kipwork.onTurn(tid, 'failed', why);
       }
     },
     held: (tid) => (unwatched.has(tid) || automations.inRun(tid)) && !!capWhy(),
@@ -4139,10 +4657,27 @@ app.whenReady().then(async () => {
     },
     log,
   });
+  /** A message to Kip from the phone page, Telegram or Discord. "Open Spotify" is done at once with no AI, as in his own box. */
+  const fromAfar = async (text: string, before: ((tid: string) => void) | undefined, told: typeof phone.onTurn): Promise<string> => {
+    const t = kipThread(false);
+    before?.(t.id);
+    // While he works, the message waits its turn like any other: its answer would be taken for the end of that turn.
+    const at = runner.isRunning(t.id) ? null : await desktop.quickly(text);
+    if (at === null) {
+      await queue.submit(t.id, text, [], 'queue');
+      crew.heard(t.id);
+      prompts.sent();
+      return t.id;
+    }
+    bus.item(t.id, { kind: 'user', id: `q:${store.id()}`, text: text.trim(), at: Date.now() });
+    bus.item(t.id, { kind: 'text', id: `q:${store.id()}`, text: at });
+    if (before) told(t.id, true, 'Kip', activity.redact(at), true, false);
+    return t.id;
+  };
   phone.init({
     view: () => {
       // With thread reading on, the phone gets the week's threads, not only the last few minutes.
-      const all = (store.settings().phoneThreads ?? 'read') !== 'off';
+      const all = (store.settings().phoneThreads ?? 'full') !== 'off';
       return scrub(
         overview.cleaned(activity.redact, () => {
           const st = islandState();
@@ -4157,13 +4692,14 @@ app.whenReady().then(async () => {
       if (t && meta) t.locked = phoneLock(meta) ?? undefined;
       return t;
     },
-    // Not the person at the keyboard: unattended limits stay on, and a thread freer than Kip may run is left alone.
+    // Not the person at the keyboard: unattended limits stay on.
     tell: async (tid, text) => {
       const meta = store.thread(tid);
       if (!meta || meta.side || !phoneSees(tid)) return 'That thread is gone.';
       const no = phoneLock(meta);
       if (no) return no;
       await queue.submit(tid, text, [], 'queue');
+      crew.heard(tid);
       prompts.sent();
       return null;
     },
@@ -4171,19 +4707,12 @@ app.whenReady().then(async () => {
     stop: (tid) => {
       const meta = store.thread(tid);
       if (!meta || meta.side || !phoneSees(tid)) return 'That thread is gone.';
-      goal.pause(tid, 'Stopped from the phone.');
-      reping.onStop(tid, 'One of its threads was stopped from the phone.');
+      personStops(tid, 'Stopped from the phone.', 'One of its threads was stopped from the phone.');
       void runner.interrupt(tid);
       return null;
     },
     decide: decideAny,
-    askKip: async (text, before) => {
-      const t = kipThread(false);
-      before?.(t.id);
-      await queue.submit(t.id, text, [], 'queue');
-      prompts.sent();
-      return t.id;
-    },
+    askKip: (text, before) => fromAfar(text, before, phone.onTurn),
     changed: pushPhone,
     log,
   });
@@ -4203,7 +4732,7 @@ app.whenReady().then(async () => {
       if (cap) throw new Error(cap);
       return queue.submit(tid, text, [], 'queue', undefined, true);
     },
-    locked: (t) => phoneLock(t),
+    locked: (t) => linkLock(t),
     listed: (tid) => phoneSees(tid),
     status: (t) => {
       const running = runner.isRunning(t.id);
@@ -4216,7 +4745,8 @@ app.whenReady().then(async () => {
     },
     read: (t, last) => kip.readThread(t, last),
     stop: async (tid) => {
-      const was = runner.isRunning(tid);
+      // One that waits for a limit is not running, and would carry on at the reset: interrupt ends the wait.
+      const was = runner.isRunning(tid) || waits(store.thread(tid));
       if (was) await runner.interrupt(tid);
       return was;
     },
@@ -4241,7 +4771,7 @@ app.whenReady().then(async () => {
       const shown = new Notification(store.settings().screenShare ? { title: 'Kip', body: 'Something needs a look.' } : { ...said, silent: n.what === 'done' });
       shown.on('click', () => {
         showWindow();
-        win?.webContents.send('link:open');
+        tellPage('link:open');
       });
       shown.show();
     },
@@ -4289,20 +4819,26 @@ app.whenReady().then(async () => {
       const t = store.thread(tid);
       if (!t || t.projectId === KIP) return 'That thread cannot use the desktop.';
       if (t.side || t.crew || t.reviewOf) return 'Only a thread you run yourself can have the desktop: not a side chat, a teammate or a reviewer.';
-      if (unwatched.has(tid) || automations.inRun(tid)) return 'This thread was started without you (by Kip, an automation or the kip command). Send it a message yourself first.';
       return null;
     },
     ownPids: () => [process.pid, ...app.getAppMetrics().map((m) => m.pid)],
+    full: (tid) => {
+      const t = store.thread(tid);
+      if (!t) return false;
+      const own = t.agent?.modes?.find((m) => m.id === t.agent?.mode);
+      return own ? modeRank(own) === 4 : t.mode === 'bypassPermissions';
+    },
     overlayAt: (p) => island.covers(p) || dock.covers(p) || float.covers(p) || center.covers(p),
     stop: (tid) => {
-      goal.pause(tid, 'You stopped it.');
-      reping.onStop(tid, 'You stopped one of its threads.');
+      personStops(tid, 'You stopped it.', 'You stopped one of its threads.');
       void runner.interrupt(tid);
     },
     confirm: (tid, tool, input, reason) => (store.provider(store.thread(tid)?.provider ?? 'claude')?.kind === 'acp' ? acp.confirm : runner.confirm)(tid, tool, input, reason),
     changed: () => win?.webContents.send('desktop:changed', desktop.state()),
     log,
   });
+  // A log somebody sends then says why an agent had no computer tools.
+  log('info', `Desktop control: ${desktop.reach()}`);
   // The Discord bot answers approvals and talks to Kip, like the Telegram one, for the people named in Settings. It never reads or messages other threads.
   discordbot.init({
     view: () =>
@@ -4313,13 +4849,7 @@ app.whenReady().then(async () => {
         }),
       ),
     decide: decideAny,
-    askKip: async (text, before) => {
-      const t = kipThread(false);
-      before?.(t.id);
-      await queue.submit(t.id, text, [], 'queue');
-      prompts.sent();
-      return t.id;
-    },
+    askKip: (text, before) => fromAfar(text, before, discordbot.onTurn),
     changed: pushPhone,
     // Who the bot answers is saved only here: from the window's own list, or when a link made with a code becomes a name.
     saveNames: (names) => void win?.webContents.send('settings:changed', store.saveSettings({ discordNames: names })),
@@ -4330,9 +4860,71 @@ app.whenReady().then(async () => {
     tell: (tid, text) => queue.submit(tid, text, [], 'queue', true),
     interrupt: (tid) => runner.interrupt(tid),
     isRunning: (tid) => runner.isRunning(tid),
+    setMode: lowerMode,
     log,
     capped: capWhy,
     woke: (tid) => watchUnattended(tid, false),
+  });
+  // A thread's limit reset: a goal that waited for it goes on with its own words, so the turn counts as one of its tries.
+  runner.onReset(async (tid) => {
+    const g = store.thread(tid)?.goal;
+    if (g?.status !== 'on' || !g.out) return false;
+    await goal.resume(tid);
+    return true;
+  });
+  // A wait that ends with nothing carrying on: for whoever went on waiting for the thread, its turn failed after all.
+  runner.onWaitOver((tid, how, reason) => {
+    // Another pick after the first: said once.
+    if (how === 'moved' && movedOn.has(tid)) return;
+    // Kept before they are told: this is what goes on with the thread (takenUp).
+    if (how === 'moved') movedOn.set(tid, { goal: store.thread(tid)?.goal?.status === 'on', job: kipwork.openJobs().some((j) => j.tasks.some((x) => x.tid === tid && x.status === 'working')) });
+    else movedOn.delete(tid);
+    const why = overWords(how, reason);
+    void goal.onTurn(tid, 'failed', how === 'moved' ? 'You picked another model during the wait. Carry on when you are ready.' : how === 'capped' ? reason : `${why[0].toUpperCase()}${why.slice(1).replace(/\.$/, '')}.`);
+    // A review that was moved stays open: its findings come once the person presses Carry on, or it ends with Not now.
+    if (how !== 'moved') reviewOver(tid);
+    crew.onTurn(tid, 'failed', why);
+    kipwork.onTurn(tid, 'failed', why);
+    void reping.onTurn(tid, 'failed', why);
+  });
+  // Teammates cut off by the close first: the ones that wait for a limit go on by themselves.
+  crew.recover();
+  runner.rearmWaits();
+  cliextra.load();
+  cliseat.init({
+    start: (pid, o) => startThread(pid, o),
+    send: (tid, text, atts, how) => typed(tid, text, atts, how),
+    decide: (tid, itemId, d) => decideAny(tid, itemId, d, 'terminal'),
+    halt: (tid) => haltByPerson(tid),
+    steerNow,
+    unqueue: (tid, id) => queue.remove(tid, id),
+    resumeQueue,
+    rename: (tid, title) => {
+      const m = store.thread(tid)?.projectId === KIP ? undefined : store.updateThread(tid, { title });
+      if (m) emit({ type: 'meta', threadId: tid, meta: { ...m } });
+    },
+    kip: () => kipThread(false),
+    limits: async () => {
+      // Started in the background, nothing has read them: now that someone asks, they are, for a few seconds at most.
+      if (quiet) await Promise.race([Promise.all([refreshPlan(false, true), refreshAgents(true)]), new Promise((r) => setTimeout(r, 6000))]);
+      return limitList();
+    },
+    picture: async () => {
+      for (const it of await clipboard.read()) if (it.types.includes('image/png')) return Buffer.from(await ((await it.getType('image/png')) as Blob).arrayBuffer());
+      return null;
+    },
+    copy: (text) => void clipboard.writeText(text),
+    project: (p) => win?.webContents.send('project:known', p),
+    keep: (id, save, text) => void decideMemory(id, save, text, 'terminal'),
+    changes: (tid) => scopeOf(tid, 'uncommitted'),
+    diff: (tid, file, status) => scopeDiffOf(tid, 'uncommitted', file, status),
+    scope: (tid, which) => scopeOf(tid, which),
+    scopeDiff: (tid, which, file, status) => scopeDiffOf(tid, which, file, status),
+    putBack: (tid, which, file) => putBack(tid, which, file),
+    pull: (tid, cwd, draft) => openPull(tid, cwd, draft),
+    search: (q) => search.search(q),
+    agents: () => new Set(runner.agentPids().keys()),
+    shells: () => new Set(terminal.pids().map((t) => t.pid)),
   });
   cli.init({
     newThread: async (pid, o) => {
@@ -4342,26 +4934,60 @@ app.whenReady().then(async () => {
       watchUnattended(t.id, true);
       return t;
     },
-    submit: (tid, text) => {
+    submit: (tid, text, atts = []) => {
       // A message from a script is work that starts by itself, like Kip's message_thread.
       const cap = capWhy();
       if (cap) throw new Error(cap);
-      return queue.submit(tid, text, [], 'queue', undefined, true);
+      return queue.submit(tid, text, atts, 'queue', undefined, true);
+    },
+    // Never more than the person's own limit for a run nobody watches.
+    budget: (tid, usd) => {
+      const s = store.settings();
+      runner.setBudget(tid, s.unattendedLimits !== false && s.runLimits.usd > 0 ? Math.min(usd, s.runLimits.usd) : usd);
     },
     interrupt: (tid) => runner.interrupt(tid),
     isRunning: (tid) => runner.isRunning(tid),
     runAutomation: async (aid) => (await automations.run(aid, 'manual', undefined, true)).error ?? null,
+    open: (tid) => (tid ? openThread(tid) : showWindow()),
+    project: (p) => win?.webContents.send('project:known', p),
     log,
   });
+  kiplook.init({
+    settings: () => store.settings(),
+    save: (patch) => void wearLook(patch),
+    said: (text, id) => win?.webContents.send('kiplook:said', text, id),
+    fence: automations.fence,
+    tryOut: widgets.tryOut,
+  });
+  kipset.init({ settings: () => store.settings(), save: (patch) => saveFromApp?.(patch), pick: kip.pickAgent });
   kip.init({
+    confirm: (tid, tool, input, reason) => (store.provider(store.thread(tid)?.provider ?? 'claude')?.kind === 'acp' ? acp.confirm : runner.confirm)(tid, tool, input, reason),
+    scratch: () => {
+      const p = store.addScratch();
+      win?.webContents.send('project:known', p);
+      return p;
+    },
+    noComputer: () =>
+      desktop.reach() !== 'act'
+        ? 'Desktop control is off. Offer to turn it on (change_settings, desktop_control: true): the user gets a card to say yes to.'
+        : store.settings().desktopOneWindow
+          ? 'The user chose to pick a window each time (Plugins, Desktop control), which only works at the computer. They can untick it there.'
+          : null,
     // Marked, so an approved plan can't take a thread Kip started past his cap.
     newThread: async (pid, o) => {
       const t = await startUnattended(pid, o);
       return store.updateThread(t.id, { startedBy: 'kip' }) ?? t;
     },
+    noCopies: async (pid) => {
+      const p = store.project(pid);
+      const st = p && (await git.status(p.path));
+      if (!p || !st?.isRepo || st.unborn) return `${p?.name ?? 'the project'} has no git commit to copy from`;
+      return st.files.length ? `${p.name} has changes that are not committed, and a copy would not have them` : null;
+    },
     send: (tid, text) => runner.send(tid, text),
     interrupt: (tid) => runner.interrupt(tid),
     isRunning: (tid) => runner.isRunning(tid),
+    rows: limitList,
     open: openThread,
     project: (p) => win?.webContents.send('project:known', p),
     capped: capWhy,
@@ -4383,6 +5009,7 @@ app.whenReady().then(async () => {
   });
   kipwork.init({
     capped: capWhy,
+    busy: (tid) => guard.willRetry(tid) || crew.busy(tid),
     kipThread: () => kipThread(false),
     changed: () => {
       win?.webContents.send('kip:work', kipwork.state());
@@ -4391,23 +5018,27 @@ app.whenReady().then(async () => {
     },
     log,
   });
-  island.init({
+  // A lead whose teammates the close cut off gets no answer to go on with, and a job it works for would wait on it for good.
+  for (const lead of crew.cutLeads()) kipwork.onTurn(lead, 'failed', kipwork.CLOSED);
+  const page: OverlayDeps = {
     preload: path.join(__dirname, 'preload.js'),
     load: (w, hash) => void (DEV_URL ? w.loadURL(`${DEV_URL}#${hash}`) : w.loadFile(path.join(__dirname, '../dist/index.html'), { hash })),
+  };
+  island.init({
+    ...page,
     state: islandState,
     log,
   });
-  if (store.settings().island) island.show();
+  if (quiet && store.settings().island) island.hide(opened);
+  whenOpened(() => store.settings().island && island.show());
   dock.init({
-    preload: path.join(__dirname, 'preload.js'),
-    load: (w, hash) => void (DEV_URL ? w.loadURL(`${DEV_URL}#${hash}`) : w.loadFile(path.join(__dirname, '../dist/index.html'), { hash })),
+    ...page,
     state: dockState,
     side: () => (store.settings().dockSide === 'left' ? 'left' : 'right'),
   });
-  if (store.settings().dock) dock.show();
+  whenOpened(() => store.settings().dock && dock.show());
   float.init({
-    preload: path.join(__dirname, 'preload.js'),
-    load: (w, hash) => void (DEV_URL ? w.loadURL(`${DEV_URL}#${hash}`) : w.loadFile(path.join(__dirname, '../dist/index.html'), { hash })),
+    ...page,
     state: () => {
       const { kip, asks, voiceKey, voicePress } = islandState();
       return { tid: kip.tid, running: kip.running, line: kip.line, chat: overview.kipChat(), asks, voiceKey, voicePress, desk: desktop.reach() === 'act', size: floatSize(store.settings().floatSize) };
@@ -4421,10 +5052,33 @@ app.whenReady().then(async () => {
     quiet: () => !!testEnv('KRYPT_STAY_HIDDEN'),
     log,
   });
-  syncFloat();
+  whenOpened(syncFloat);
+  live.init({
+    ...page,
+    icon: path.join(__dirname, '../resources/krypt.png'),
+    dress: (w) => {
+      applog.watch(w.webContents, 'live');
+      widgets.guard(w.webContents);
+      w.webContents.setZoomMode('isolated');
+      w.webContents.setWindowOpenHandler(({ url }) => {
+        if (/^https?:\/\//.test(url)) void openExternal(url);
+        return { action: 'deny' };
+      });
+      w.webContents.on('will-navigate', (e) => void (w.webContents.getURL() && e.preventDefault()));
+    },
+    overlay: () => (process.platform === 'darwin' ? undefined : buttons()),
+    background: () => (isLight() ? '#EEEEF2' : '#050409'),
+    threads: () => overview.live((tid) => runner.isRunning(tid)),
+    cwd: (tid) => cwdOfThread(tid) ?? null,
+    pinned: () => !!store.settings().livePinned,
+    savePinned: (on) => void store.saveSettings({ livePinned: on }),
+    bounds: () => store.settings().liveBounds,
+    saveBounds: (b) => void store.saveSettings({ liveBounds: b }),
+    quiet: () => !!testEnv('KRYPT_STAY_HIDDEN'),
+  });
   center.init({
-    preload: path.join(__dirname, 'preload.js'),
-    load: (w, hash) => void (DEV_URL ? w.loadURL(`${DEV_URL}#${hash}`) : w.loadFile(path.join(__dirname, '../dist/index.html'), { hash })),
+    opening: opened,
+    ...page,
     state: centerState,
     on: () => store.settings().center !== false,
     key: () => centerKey(store.settings().centerKey),
@@ -4456,21 +5110,24 @@ app.whenReady().then(async () => {
     log,
   });
   syncTray();
-  syncLogin();
+  syncLogin(true);
   // Started hidden but with nothing to run in the background: show the window after all.
   // KRYPT_STAY_HIDDEN (development builds): a test copy never comes up on the person's screen.
   if (startHidden && !tray && !testEnv('KRYPT_STAY_HIDDEN')) showWindow();
+  if (quiet) log('info', 'started in the background: the window and the rest load when Kip is opened');
   if (store.settings().discordPresence) startPresence();
   // Local model servers that are already running show up without a visit to Settings.
-  void providers
-    .detectLocal()
-    .then(pushProviders)
-    .then(() => localwindow.learn())
-    .then((changed) => {
-      if (!changed) return;
-      settleDefault();
-      pushProviders();
-    });
+  // A moment later: the first request loads node's web client, which held the window back while it was drawing.
+  whenOpened(() => setTimeout(() =>
+    void providers
+      .detectLocal()
+      .then(pushProviders)
+      .then(() => localwindow.learn())
+      .then((changed) => {
+        if (!changed) return;
+        settleDefault();
+        pushProviders();
+      }), 1500).unref?.());
 }).catch((e: Error) => {
   log('error', `start-up: ${e?.stack ?? String(e)}`);
   // With no window the app would sit there unseen and keep the next start from opening one.
@@ -4598,7 +5255,14 @@ app.on('before-quit', () => {
   automations.shutdown();
   runner.shutdown();
   terminal.shutdown();
-  store.flush();
+  store.close();
+  search.stop();
   journal.close();
 });
+// Windows ends the session (a shutdown, a sign-out) without a before-quit, and a laptop may not wake up from its sleep.
+app.on('browser-window-created', (_e, w) => {
+  w.on('query-session-end', () => store.close());
+  w.on('session-end', () => store.close());
+});
+void app.whenReady().then(() => powerMonitor.on('suspend', () => store.flush()));
 app.on('will-quit', stopDiscordPresence);

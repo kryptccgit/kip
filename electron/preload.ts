@@ -1,7 +1,9 @@
+import type { LiveDraft, LiveFiles, LiveOut, LiveFrame, LiveState } from '../shared/live';
 import type { GitHubCode, GitHubRepo, GitHubVia, GitHubView } from '../shared/github';
 import type { FarView } from '../shared/linked';
 import type { Addon, AddonChoice, AddonFound, AddonPreview, AddonShare } from '../shared/addons';
 import type { Look } from '../shared/look';
+import type { ProfileOp } from '../shared/profile';
 import type { BrainOpen, BrainView } from '../shared/brain';
 import type { LearnView } from '../shared/learn';
 import type { Route } from '../shared/routes';
@@ -9,8 +11,9 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { ParsedTemplate } from '../shared/templates';
 import type { ParsedPlate } from '../shared/plates';
 import type { PluginStatus } from '../shared/plugins';
-import type { LimitSourceView, AgentProgramState,
-  LogLine, AutoSuggest, FindEstimate, ScanEstimate, ScanSize, ScanState, ScanTarget,
+import type { PackId, PackState } from '../shared/pluginsetup';
+import type { LimitSourceView, AgentProgramState, MoveChoice,
+  LogLine, ReportFile, AutoSuggest, FindEstimate, ScanEstimate, ScanSize, ScanState, ScanTarget,
   KryptPayState, KryptBioState, GitlabState, IssuePreview, MarketoState, TrimState,
   BrowserProfile,
   AndroidState,
@@ -66,6 +69,7 @@ import type { LimitSourceView, AgentProgramState,
   ServerInfo,
   ExternalConnector,
   GitState,
+  LeftOff,
   LimitInfo,
   OutgoingAttachment,
   ProbeResult,
@@ -87,7 +91,15 @@ type GitResult = { ok: boolean; message: string; url?: string };
 type AddonOpened = { preview: AddonPreview } | { choices: AddonChoice[]; key: string; source: string };
 type Said<T> = { ok: true; value: T } | { ok: false; error: string };
 const api = {
+  /** The page has everything it starts with. */
+  booted: (): void => ipcRenderer.send('app:booted'),
   boot: (): Promise<Bootstrap> => ipcRenderer.invoke('boot'),
+  /** Main asks whether the page can be unloaded: what to come back to, or null to stay. */
+  onRest(leave: () => LeftOff | null): () => void {
+    const fn = (): void => ipcRenderer.send('app:rest', leave());
+    ipcRenderer.on('app:rest', fn);
+    return () => ipcRenderer.removeListener('app:rest', fn);
+  },
 
   /** A new folder with this name, in the Kip Agent folder. */
   /** A project Kip made or opened. */
@@ -121,6 +133,8 @@ const api = {
   removeThread: (tid: string): Promise<string | undefined> => ipcRenderer.invoke('thread:remove', tid),
   renameThread: (tid: string, title: string): Promise<ThreadMeta | undefined> => ipcRenderer.invoke('thread:rename', tid, title),
   loadThread: (tid: string): Promise<ThreadView | null> => ipcRenderer.invoke('thread:load', tid),
+  /** The person types in this thread: its agent may open meanwhile. No answer, and nothing waits for it. */
+  typing: (tid: string): void => ipcRenderer.send('thread:typing', tid),
   /** how: wait for the turn to end, or go into it now. Default: the setting. Sent at once when the agent is idle. */
   send: (tid: string, text: string, atts?: OutgoingAttachment[], how?: 'queue' | 'steer'): Promise<void> => ipcRenderer.invoke('thread:send', tid, text, atts, how),
   queue: {
@@ -174,6 +188,15 @@ const api = {
   interrupt: (tid: string): Promise<void> => ipcRenderer.invoke('thread:interrupt', tid),
   /** Call off a thread's wait for a usage limit to reset. */
   cancelWait: (tid: string): Promise<void> => ipcRenderer.invoke('thread:cancelWait', tid),
+  /** The AIs a waiting thread could carry on with now. The four below answer null when done, else why not. */
+  shareChoices: (): Promise<Array<{ id: string; name: string; kind: MoveChoice['kind'] }>> => ipcRenderer.invoke('share:choices'),
+  moveChoices: (tid: string): Promise<MoveChoice[]> => ipcRenderer.invoke('thread:moveChoices', tid),
+  moveOn: (tid: string, key: string): Promise<string | null> => ipcRenderer.invoke('thread:moveOn', tid, key),
+  carryOnNow: (tid: string): Promise<string | null> => ipcRenderer.invoke('thread:carryOn', tid),
+  /** Back to the model a failover left. */
+  goBack: (tid: string): Promise<string | null> => ipcRenderer.invoke('thread:goBack', tid),
+  /** One step up for Auto, because the person asked. */
+  biggerModel: (tid: string): Promise<string | null> => ipcRenderer.invoke('thread:bigger', tid),
   decide: (tid: string, itemId: string, d: Decision): Promise<void> => ipcRenderer.invoke('thread:decide', tid, itemId, d),
   setMode: (tid: string, mode: string): Promise<void> => ipcRenderer.invoke('thread:mode', tid, mode),
   setOption: (tid: string, configId: string, value: string): Promise<void> => ipcRenderer.invoke('thread:option', tid, configId, value),
@@ -201,6 +224,8 @@ const api = {
   gitBash: (): Promise<string | null> => ipcRenderer.invoke('shell:gitBash'),
 
   createWorktreeThread: (pid: string): Promise<{ meta: ThreadMeta | null; error: string | null }> => ipcRenderer.invoke('thread:createWorktree', pid),
+  /** The search box opened: get ready while the words are typed. */
+  searchReady: (): void => ipcRenderer.send('threads:searchReady'),
   searchThreads: (q: string): Promise<Array<{ tid: string; snippet: string }>> => ipcRenderer.invoke('threads:search', q),
   revealThread: (tid: string): Promise<void> => ipcRenderer.invoke('thread:reveal', tid),
   review: (tid: string, scope: DiffScope): Promise<{ ok: boolean; message: string; reviewer?: string }> => ipcRenderer.invoke('review:start', tid, scope),
@@ -240,7 +265,7 @@ const api = {
   home: (): Promise<{ path: string; kip: string }> => ipcRenderer.invoke('home:get'),
   pickHome: (): Promise<{ path: string; kip: string }> => ipcRenderer.invoke('home:pick'),
   openHome: (): Promise<void> => ipcRenderer.invoke('home:open'),
-  exportLogs: (note?: string): Promise<string | null> => ipcRenderer.invoke('logs:export', note),
+  exportLogs: (note?: string, files?: ReportFile[]): Promise<string | null> => ipcRenderer.invoke('logs:export', note, files),
   recentLogs: (problems: boolean): Promise<LogLine[]> => ipcRenderer.invoke('logs:recent', problems),
   showExportedLogs: (): Promise<void> => ipcRenderer.invoke('logs:show'),
   secretsHidden: (): Promise<number> => ipcRenderer.invoke('secrets:hidden'),
@@ -348,6 +373,43 @@ const api = {
       const fn = (_e: IpcRendererEvent, over: boolean): void => cb(over);
       ipcRenderer.on('dock:hover', fn);
       return () => ipcRenderer.removeListener('dock:hover', fn);
+    },
+  },
+  /** Live: what the AIs are doing, drawn as it happens (electron/live.ts). */
+  live: {
+    /** The threads this page shows now: only for these are calls sent while they are written, and pictures taken. */
+    watch: (tids: string[]): void => ipcRenderer.send('live:watch', tids),
+    get: (): Promise<LiveState> => ipcRenderer.invoke('live:get'),
+    /** Open its own window. */
+    show: (): Promise<void> => ipcRenderer.invoke('live:show'),
+    pin: (on: boolean): Promise<void> => ipcRenderer.invoke('live:pin', on),
+    /** Open a thread in the app. */
+    thread: (tid: string): Promise<void> => ipcRenderer.invoke('live:thread', tid),
+    onState: (cb: (s: LiveState) => void): (() => void) => {
+      const fn = (_e: IpcRendererEvent, s: LiveState): void => cb(s);
+      ipcRenderer.on('live:state', fn);
+      return () => ipcRenderer.removeListener('live:state', fn);
+    },
+    onDraft: (cb: (d: LiveDraft) => void): (() => void) => {
+      const fn = (_e: IpcRendererEvent, d: LiveDraft): void => cb(d);
+      ipcRenderer.on('live:draft', fn);
+      return () => ipcRenderer.removeListener('live:draft', fn);
+    },
+    onFrame: (cb: (f: LiveFrame) => void): (() => void) => {
+      const fn = (_e: IpcRendererEvent, f: LiveFrame): void => cb(f);
+      ipcRenderer.on('live:frame', fn);
+      return () => ipcRenderer.removeListener('live:frame', fn);
+    },
+    /** What a command printed so far, and the files that changed while it ran. */
+    onOut: (cb: (o: LiveOut) => void): (() => void) => {
+      const fn = (_e: IpcRendererEvent, o: LiveOut): void => cb(o);
+      ipcRenderer.on('live:out', fn);
+      return () => ipcRenderer.removeListener('live:out', fn);
+    },
+    onFiles: (cb: (f: LiveFiles) => void): (() => void) => {
+      const fn = (_e: IpcRendererEvent, f: LiveFiles): void => cb(f);
+      ipcRenderer.on('live:files', fn);
+      return () => ipcRenderer.removeListener('live:files', fn);
     },
   },
   center: {
@@ -748,6 +810,16 @@ const api = {
   imageModels: (): Promise<string[]> => ipcRenderer.invoke('images:models'),
   /** What each plugin still needs on this computer. Looks only. */
   pluginStatus: (): Promise<PluginStatus[]> => ipcRenderer.invoke('plugins:status'),
+  packs: {
+    state: (): Promise<PackState[]> => ipcRenderer.invoke('packs:state'),
+    get: (id: PackId): Promise<PackState[]> => ipcRenderer.invoke('packs:get', id),
+    open: (id: PackId): Promise<string | null> => ipcRenderer.invoke('packs:open', id),
+    on: (cb: (s: PackState[]) => void): (() => void) => {
+      const h = (_e: unknown, s: PackState[]): void => cb(s);
+      ipcRenderer.on('packs:state', h);
+      return () => ipcRenderer.removeListener('packs:state', h);
+    },
+  },
   kryptPay: {
     state: (): Promise<KryptPayState> => ipcRenderer.invoke('kryptpay:state'),
     /** Save the shop's secret key (null takes it away). The answer never holds the key. */
@@ -914,6 +986,32 @@ const api = {
       ipcRenderer.on('look:changed', fn);
       return () => ipcRenderer.removeListener('look:changed', fn);
     },
+  },
+  /** Profiles (shared/profile.ts). Main does each operation and answers with the settings as they are now. */
+  myProfiles: {
+    do: (op: ProfileOp): Promise<{ settings: Settings; error?: string }> => ipcRenderer.invoke('myprofiles:do', op),
+    /** Save one as a file, its pictures inside. Opens the system's save dialog; `error` only when something went wrong. */
+    export: (id: string): Promise<{ ok: boolean; note?: string; error?: string }> => ipcRenderer.invoke('myprofiles:export', id),
+    /** Pick a profile file. It is added and put in use; its CSS arrives switched off (`css`: it has some). */
+    import: (): Promise<{ settings?: Settings; css?: boolean; note?: string; error?: string }> => ipcRenderer.invoke('myprofiles:import'),
+  },
+  /** The address of a widget the person or Kip wrote (electron/widgets.ts). */
+  serveWidget: (code: string, hosts: string[]): Promise<string> => ipcRenderer.invoke('widgets:serve', code, hosts),
+  /** What Kip changed about how the app looks, and the way back. */
+  kipLook: {
+    onSaid(cb: (text: string, id: number) => void): () => void {
+      const fn = (_e: IpcRendererEvent, text: string, id: number): void => cb(text, id);
+      ipcRenderer.on('kiplook:said', fn);
+      return () => ipcRenderer.removeListener('kiplook:said', fn);
+    },
+    undo: (id: number): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('kiplook:undo', id),
+  },
+  /** Pictures and videos for backdrops and picture widgets: copied into the app's data, named by their contents. */
+  backdrops: {
+    /** Opens the system's file dialog. `file` is what settings keep; nothing when the person cancelled. */
+    pick: (kind: 'image' | 'video' | 'any'): Promise<{ file?: string; video?: boolean; error?: string }> => ipcRenderer.invoke('backdrops:pick', kind),
+    /** A picture dropped or pasted into the window. */
+    add: (name: string, bytes: ArrayBuffer): Promise<{ file?: string; video?: boolean; error?: string }> => ipcRenderer.invoke('backdrops:add', name, bytes),
   },
   /** Settings changed outside the Settings window (the island hidden from its own button or the tray). */
   /** The list changed outside the Connectors page: a community plugin came or went. */

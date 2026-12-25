@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useAsked } from '../../lib/asked';
 import { BTN, Row } from './parts';
 
 // Settings, General: the Kip Agent folder (store.homeDir), where threads without a project and Kip keep their files.
 
 export function HomeRow() {
-  const [home, setHome] = useState<{ path: string; kip: string } | null>(null);
-  useEffect(() => void window.krypt.home().then(setHome), []);
+  const [home, setHome] = useAsked('home');
   const apart = home && !home.kip.startsWith(home.path);
   return (
     <Row

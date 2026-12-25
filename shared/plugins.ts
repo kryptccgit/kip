@@ -37,15 +37,15 @@ export const PLUGIN_GROUPS: Array<{ id: PluginGroup; name: string; note: string 
 ];
 
 export interface PluginDef {
-  id: 'kryptpay' | 'kryptbio' | 'marketo' | 'editor' | 'trim' | 'checks' | 'batch' | 'fresh' | 'instr' | 'cachefit' | 'small' | 'databases' | 'codesearch' | 'voices' | 'android' | 'iphone' | 'desktop' | 'ocr' | 'images' | 'share' | 'recording' | 'docker' | 'dictation' | 'link' | 'gitlab' | 'issues' | 'findings' | 'mail';
+  id: 'kryptpay' | 'kryptbio' | 'marketo' | 'editor' | 'trim' | 'checks' | 'batch' | 'fresh' | 'instr' | 'cachefit' | 'small' | 'databases' | 'codesearch' | 'voices' | 'android' | 'iphone' | 'desktop' | 'ocr' | 'images' | 'share' | 'recording' | 'docker' | 'dictation' | 'link' | 'github' | 'gitlab' | 'issues' | 'findings' | 'mail';
   name: string;
   blurb: string;
   /** What an agent can do with it. */
   gives: string;
   /** Its section on the plugins page. */
   group: PluginGroup;
-  /** The setting that turns it on. */
-  setting: 'kryptPay' | 'kryptBio' | 'marketo' | 'kryptEditor' | 'trim' | 'checksHelper' | 'lookTool' | 'freshOffer' | 'instrCheck' | 'cacheFit' | 'smallCode' | 'dbTools' | 'codeSearch' | 'piper' | 'androidTools' | 'iphoneTools' | 'desktopTools' | 'ocr' | 'imageGen' | 'previewShare' | 'recording' | 'dockerTools' | 'dictationLocal' | 'link' | 'gitlab' | 'issueThreads' | 'findings' | 'threadMail';
+  /** The setting that turns it on. `github` is no setting: it is on while agents have the linked account's connector (electron/githubacct.ts). */
+  setting: 'kryptPay' | 'kryptBio' | 'marketo' | 'kryptEditor' | 'trim' | 'checksHelper' | 'lookTool' | 'freshOffer' | 'instrCheck' | 'cacheFit' | 'smallCode' | 'dbTools' | 'codeSearch' | 'piper' | 'androidTools' | 'iphoneTools' | 'desktopTools' | 'ocr' | 'imageGen' | 'previewShare' | 'recording' | 'dockerTools' | 'dictationLocal' | 'link' | 'github' | 'gitlab' | 'issueThreads' | 'findings' | 'threadMail';
   routes: Partial<Record<PluginOs, PluginRoute>>;
   /** Another way to use it, with its own steps. */
   also?: { title: string; on: PluginOs[]; steps: PluginStep[] };
@@ -66,9 +66,9 @@ const PAY_ROUTE: PluginRoute = {
   needs: 'A Krypt Pay shop and a secret key from its dashboard. Nothing to install.',
   steps: [
     { text: 'Open a shop on krypt.cc if you have none.', link: { label: 'Krypt Pay', url: 'https://krypt.cc/pay' } },
-    { text: 'In the dashboard, under Shop, Developers, create a test key (it starts with kpsk_test_). A test key works on simulated payments: nothing it does moves money or reaches a buyer.', link: { label: 'Dashboard, Shop, Developers', url: 'https://krypt.cc/dashboard/storefront/developers' } },
-    { text: 'Paste the key under Settings below and turn the plugin on. The key is kept encrypted on this computer and is added to requests by the app: no model ever sees it.' },
-    { text: 'For work on your real shop, create a live key with only the permissions the agent needs and an expiry, and paste that instead. Krypt emails you a code to make one.', link: { label: 'The developer guide', url: 'https://krypt.cc/pay/developers' } },
+    { text: 'In the dashboard, under Shop, Developers, create a key. A live key (kpsk_live_) works on your real shop: Krypt emails you a code to make one, and you choose what it may do and when it ends. A test key (kpsk_test_) works on simulated payments: nothing it does moves money or reaches a buyer.', link: { label: 'Dashboard, Shop, Developers', url: 'https://krypt.cc/dashboard/storefront/developers' } },
+    { text: 'Paste the key at the top of this page, press Save, and switch the plugin on. The key is kept encrypted on this computer and is added to requests by the app: no model ever sees it.' },
+    { text: 'With a live key, Settings on this page (once it is on) decides what agents may change: nothing, everything after you approve it, or full access.', link: { label: 'The developer guide', url: 'https://krypt.cc/pay/developers' } },
   ],
 };
 
@@ -142,7 +142,7 @@ const BIO_ROUTE: PluginRoute = {
   steps: [
     { text: 'Make a page on krypt.cc if you have none.', link: { label: 'Krypt Bio', url: 'https://krypt.cc/bio' } },
     { text: 'In the dashboard, under Developers, create a key with only the "agent:write" permission. Krypt emails you a code to make one, shows the key once, and every key expires (7 to 365 days).', link: { label: 'Dashboard, Developers', url: 'https://krypt.cc/dashboard/developers' } },
-    { text: 'Paste the key under Settings below and turn the plugin on. The key is kept encrypted on this computer and is added to the report by the app: no model ever sees it.' },
+    { text: 'Paste the key at the top of this page, press Save, and switch the plugin on. The key is kept encrypted on this computer and is added to the report by the app: no model ever sees it.' },
     { text: 'In the dashboard, under Krypt Bio, API keys, switch on showing the tokens on your page. The "Working" light is a second switch there.', link: { label: 'The developer guide', url: 'https://krypt.cc/bio/developers' } },
   ],
 };
@@ -154,7 +154,7 @@ export const PLUGINS: PluginDef[] = [
     name: 'Krypt Pay',
     blurb: 'Your shop on krypt.cc: an agent reads orders, customers and support, makes changes you approve, and builds checkout into your own site.',
     gives:
-      "Four tools over the Krypt Pay API: account (which shop, test or live, what the key may do), docs (Krypt Pay's developer guide, section by section), get (read orders, products, memberships, licenses, customers, tickets, analytics, events) and change (create a checkout session, refund, end access, reply, run a test helper). With a test key nothing is real. With a live key you are asked before a change runs, whatever the thread's mode. What it reads holds buyers' emails and messages: they go to whichever model the thread runs on.",
+      "Four tools over the Krypt Pay API: account (which shop, test or live, what the key may do), docs (Krypt Pay's developer guide, section by section), get (read orders, products, memberships, licenses, customers, tickets, analytics, events) and change (create a checkout session, refund, end access, reply, run a test helper). With a test key nothing is real. With a live key you are asked before a change runs, unless you pick another choice in Settings. What it reads holds buyers' emails and messages: they go to whichever model the thread runs on.",
     setting: 'kryptPay',
     routes: { win32: PAY_ROUTE, darwin: PAY_ROUTE, linux: PAY_ROUTE },
     tried: 'Run against a stand-in for the Krypt Pay API. It has not been tried with a real key.',
@@ -215,6 +215,27 @@ export const PLUGINS: PluginDef[] = [
     tried: "Run on Windows with real Codex and Ollama's nomic-embed-text on this app's own code (164 files): asked eight things in plain words, the right file came first for seven. One project and one run; LM Studio has not been tried.",
   },
   {
+    id: 'github',
+    group: 'code',
+    name: 'GitHub',
+    blurb: 'Link your GitHub once: open any of your repositories, watch pull requests, read issues, publish plugins, and let agents work with all of it.',
+    gives:
+      "GitHub's own tools, for every agent, with the account you linked: read and change repositories, issues and pull requests. Each thread's access setting decides what needs your yes. Linking alone already lets Kip open your repositories, watch pull requests, read issues and publish plugins; the switch is only about agents.",
+    setting: 'github',
+    routes: (() => {
+      const r: PluginRoute = {
+        with: 'your GitHub account',
+        needs: 'A GitHub account. Nothing to install.',
+        steps: [
+          { text: "At the top of this page, pick where you are already signed in: GitHub Desktop (Windows), git or the GitHub CLI. That sign-in stays where it is. Or paste a token, which is kept encrypted here.", link: { label: 'GitHub: your tokens', url: 'https://github.com/settings/tokens' } },
+          { text: 'Turn the plugin on to let agents use it. The same account is under Settings, Connectors.' },
+        ],
+      };
+      return { win32: r, darwin: r, linux: r };
+    })(),
+    tried: "Linking and the switch were run against a stand-in for GitHub.",
+  },
+  {
     id: 'gitlab',
     group: 'code',
     name: 'GitLab',
@@ -231,7 +252,7 @@ export const PLUGINS: PluginDef[] = [
             text: 'On GitLab open your avatar, Edit profile, Access tokens, and make a token with the api scope. read_api only reads: enough to watch a merge request, not to open one.',
             link: { label: 'GitLab: personal access tokens', url: 'https://docs.gitlab.com/user/profile/personal_access_tokens/' },
           },
-          { text: 'Paste it under Settings below and press Save, then turn the plugin on.' },
+          { text: 'Paste it at the top of this page, press Save, and switch the plugin on.' },
           { text: 'For a GitLab of your own, name its host there too and add a token made on it.' },
         ],
       };
@@ -253,7 +274,7 @@ export const PLUGINS: PluginDef[] = [
         needs: 'A way to read one of them: a GitHub token, the GitLab plugin, or a Linear API key. Nothing to install.',
         steps: [
           { text: 'GitHub: the token saved in Automations, Events, or the GitHub CLI signed in (gh auth login). GitLab: turn on the GitLab plugin and add a token.' },
-          { text: 'Linear: in Linear open Settings, Security and access, make a personal API key, and paste it under Settings below.', link: { label: 'Linear: API keys', url: 'https://linear.app/developers/graphql' } },
+          { text: 'Linear: in Linear open Settings, Security and access, make a personal API key, and paste it at the top of this page.', link: { label: 'Linear: API keys', url: 'https://linear.app/developers/graphql' } },
           { text: 'Turn the plugin on, press Ctrl+K and pick "Thread from an issue".' },
         ],
         limit: 'From Linear only the title, description and state are read, not the comments. Jira is not read.',
@@ -496,7 +517,7 @@ export const PLUGINS: PluginDef[] = [
     group: 'reach',
     name: 'Linked computers',
     blurb: 'Kip Agent on your other computers, linked over Tailscale. No domain, no certificate, no port opened to the internet.',
-    gives: 'You (Computers, on the left bar) and Kip can start a thread on a linked computer, read it, message it and stop it, and this computer tells you when it ends or waits for you. Share Kip\'s Brain, turned on at both, keeps the notes, lessons and what Kip remembers the same on them. The thread runs there, on that computer\'s projects and models, in at most its default mode, under its unattended limits and spending ceiling. An approval is answered at that computer, never from another one.',
+    gives: 'You (Computers, on the bar) and Kip can start a thread on a linked computer, read it, message it and stop it, and this computer tells you when it ends or waits for you. Share Kip\'s Brain, turned on at both, keeps the notes, lessons and what Kip remembers the same on them. The thread runs there, on that computer\'s projects and models, in at most its default mode, under its unattended limits and spending ceiling. An approval is answered at that computer, never from another one.',
     setting: 'link',
     routes: (() => {
       const needs = 'Tailscale on each computer, signed in to the same account (its Personal plan is free), and this version of Kip Agent on each. A few megabytes.';
@@ -504,7 +525,7 @@ export const PLUGINS: PluginDef[] = [
         { text: 'Do the same on the other computer, with the same Tailscale account.' },
         { text: 'Turn this plugin on, on both computers. Each then shows its own address below.' },
         { text: 'On one computer press Show a link code. On the other, type that address and the six-digit code and press Link.' },
-        { text: 'Open Computers on the left bar to send it work and see what it does. Or ask Kip: "start a thread on <that computer\'s name> in <project> to ...".' },
+        { text: 'Open Computers on the bar to send it work and see what it does. Or ask Kip: "start a thread on <that computer\'s name> in <project> to ...".' },
       ];
       return {
         win32: { with: 'Tailscale', needs, steps: [{ text: 'Install Tailscale for Windows and sign in.', link: { label: 'Tailscale for Windows', url: 'https://tailscale.com/download/windows' } }, ...after] },
@@ -599,7 +620,7 @@ export const PLUGINS: PluginDef[] = [
     gives: 'Reads the buttons and fields of an open window, fills them in and presses them without touching your mouse, even when the window is covered. Opens apps, and shows you what it would press first if you ask. Your real mouse and keyboard are the fallback, for apps that show no buttons. It asks before it presses Send, Delete, Pay or the like, and never fills in a password box. Every agent and model that can use tools gets it. The quickest way that worked is kept for the next time. Nothing happens until you press Use my computer, or Desktop in a thread\'s header.',
     setting: 'desktopTools',
     routes: {
-      win32: { with: 'nothing extra: it is built in', needs: 'Nothing to install.', steps: [{ text: 'Pick Look and act below. Then press Use my computer on Home or in the floating Kip, or Desktop in a thread\'s header. Ctrl+Alt+End takes it back from anywhere.' }] },
+      win32: { with: 'nothing extra: it is built in', needs: 'Nothing to install.', steps: [{ text: 'It is on from the start, except on the Saver preset. Press Use my computer on Home or in the floating Kip, or Desktop in a thread\'s header. Ctrl+Alt+End takes it back from anywhere.' }] },
       darwin: { with: 'nothing extra: it is built in', needs: 'Nothing to install. Accessibility and Screen Recording permission for Kip Agent.', limit: 'Not yet tried on a real Mac.', steps: [{ text: 'Pick Look or Look and act below. Allow Kip Agent under System Settings, Privacy and Security: Screen Recording to look, Accessibility to use the mouse and keyboard.' }, { text: 'Press Desktop in a thread\'s header to hand it over. Ctrl+Alt+End takes it back from anywhere.' }] },
       linux: { with: 'the xdotool program, on an X11 session', needs: 'xdotool, from your package manager, for the mouse and keyboard. Looking needs nothing.', limit: 'The mouse and keyboard work on X11 only (Wayland gives no program the pointer). Not yet tried on a real Linux desktop.', steps: [{ text: 'Install xdotool (for example: sudo apt install xdotool). Kip Agent installs nothing itself.' }, { text: 'Pick Look or Look and act below, then press Desktop in a thread\'s header. Ctrl+Alt+End takes it back from anywhere.' }] },
     },

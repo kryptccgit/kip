@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useApp } from '../state/store';
@@ -6,7 +6,8 @@ import { keyLabel } from '../lib/keys';
 
 // The quick tour. It runs once after the setup guide and again from Settings, General. Each step
 // lights one real control and says what it is for; a step whose control isn't on screen (Simple hides some) is left out.
-// Four stops only: nine, right after five setup pages, was more than anyone reads.
+// Five stops at most: nine, right after five setup pages, was more than anyone reads.
+// Parts can be moved and hidden (Settings, Customize): the stop goes where the control is, and one that is nowhere is left out.
 // Usage and Help sit top right on every page (TopButtons), so their steps are there wherever the tour starts.
 // Portaled to body as a dialog, so the window's drag zones don't take its clicks. Esc or Skip ends it.
 
@@ -20,9 +21,11 @@ interface Step {
 function steps(mac: boolean, keys: Parameters<typeof keyLabel>[1]): Step[] {
   return [
     { at: '[data-tour="new-thread"]', title: 'Start a thread', text: `A thread is one agent working in one project folder. Pick its model and how much it may do, then type. ${keyLabel('newThread', keys, mac)} starts one from anywhere.` },
+    { at: '[data-rail="list"]', title: 'Your threads', text: 'This button shows and hides your projects, your threads and Kip. While they are hidden, resting the mouse on the left edge of the window brings them out too.' },
     { at: '[data-tour="kip"]', title: 'Kip runs the rest', text: 'Tell Kip what you want done. He starts threads on the right agent, follows them, and brings back what needs you.' },
+    { at: '[data-tour="profiles"]', title: 'Make it yours', text: 'This is your profile: backdrop, colours, layout, home screens and widgets. Press it to swap profiles, or pick Customize to change any of it.' },
     { at: '[data-tour="top-usage"]', title: 'Usage', text: 'How much each request carries, from Everything to Saver, and what that saved you. A dot here means a newer model is out.' },
-    { at: '[data-tour="help"]', title: 'Help', text: 'Ask Kip, run this tour or the setup guide again, or report a bug. Everything else is behind the three dots on the left bar, where you pick what stays pinned.' },
+    { at: '[data-tour="help"]', title: 'Help', text: 'Ask Kip, run this tour or the setup guide again, or report a bug. Everything else is behind the three dots on the icon bar, where you pick what stays pinned.' },
   ];
 }
 
@@ -38,17 +41,22 @@ export function Tour() {
   const [list, setList] = useState<Step[]>([]);
   const [i, setI] = useState(0);
   const [box, setBox] = useState<DOMRect | null>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const [high, setHigh] = useState(200);
 
   useEffect(() => {
     if (!show) return;
-    setList(all.filter((s) => visible(document.querySelector(s.at))));
+    const there = all.filter((s) => seen(s.at));
+    setList(there);
     setI(0);
+    if (!there.length) end();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show, all]);
 
   const step = list[i];
   useLayoutEffect(() => {
     if (!show || !step) return;
-    const el = document.querySelector(step.at);
+    const el = seen(step.at);
     const place = (): void => setBox(el ? el.getBoundingClientRect() : null);
     el?.scrollIntoView({ block: 'nearest' });
     place();
@@ -60,6 +68,11 @@ export function Tour() {
       ro?.disconnect();
     };
   }, [show, step]);
+
+  // The card's own height, which its text, the font and the text size decide: it stays inside the window whole.
+  useLayoutEffect(() => {
+    if (card.current) setHigh(card.current.offsetHeight);
+  }, [step, box]);
 
   const end = (): void => {
     useApp.getState().setShowTour(false);
@@ -84,7 +97,7 @@ export function Tour() {
   // kept inside the window top and bottom.
   const right = box.right + PAD + 14 + CARD_W < window.innerWidth;
   const left = right ? box.right + PAD + 14 : Math.max(12, box.left - PAD - 14 - CARD_W);
-  const top = Math.min(Math.max(12, box.top + box.height / 2 - 70), window.innerHeight - 200);
+  const top = Math.max(12, Math.min(box.top + box.height / 2 - 70, window.innerHeight - high - 12));
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Quick tour" className="fixed inset-0 z-[96]" onMouseDown={(e) => e.target === e.currentTarget && next()}>
       {/* The light: a ring round the control, the rest of the window dimmed by its shadow. Clicks pass to the overlay. */}
@@ -92,7 +105,7 @@ export function Tour() {
         className="pointer-events-none fixed rounded-xl border-2 border-white/80 transition-all duration-200"
         style={{ left: box.left - PAD, top: box.top - PAD, width: box.width + PAD * 2, height: box.height + PAD * 2, boxShadow: '0 0 0 9999px rgba(0,0,0,0.6)' }}
       />
-      <div className="glass-card fixed rounded-2xl p-4 text-sm shadow-2xl shadow-black/60 transition-all duration-200" style={{ left, top, width: CARD_W }}>
+      <div ref={card} className="glass-card fixed rounded-2xl p-4 text-sm shadow-2xl shadow-black/60 transition-all duration-200" style={{ left, top, width: CARD_W }}>
         <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">
           Quick tour · {i + 1} of {list.length}
         </div>
@@ -119,8 +132,11 @@ export function Tour() {
   );
 }
 
-function visible(el: Element | null): boolean {
-  if (!el) return false;
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+/** The control, if it is on screen: a hidden sidebar's list is in the page too, slid out of the window. */
+function seen(at: string): Element | null {
+  const on = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth && getComputedStyle(el).visibility !== 'hidden';
+  };
+  return [...document.querySelectorAll(at)].find(on) ?? null;
 }

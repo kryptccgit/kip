@@ -29,7 +29,7 @@ function toolBlock(it: Extract<Item, { kind: 'tool' }>): string {
   return parts.join('\n\n');
 }
 
-export function markdown(t: ThreadMeta, items: Item[], project: string, opts: { tools: boolean }): string {
+export function markdown(t: ThreadMeta, items: readonly Item[], project: string, opts: { tools: boolean }): string {
   const out: string[] = [`# ${t.title || 'Thread'}`, ''];
   const who = [t.provider, t.model].filter(Boolean).join(' · ');
   out.push(`${project}${who ? ` · ${who}` : ''} · exported ${new Date().toLocaleString()} from Kip Agent`, '');
@@ -52,7 +52,7 @@ export function markdown(t: ThreadMeta, items: Item[], project: string, opts: { 
 }
 
 /** Everything the window shows, as data. Tool input and output are redacted the same way. */
-export function json(t: ThreadMeta, items: Item[], project: string): string {
+export function json(t: ThreadMeta, items: readonly Item[], project: string): string {
   const safe = JSON.parse(JSON.stringify(items), (_k, v) => (typeof v === 'string' ? redact(v) : v)) as Item[];
   return JSON.stringify({ title: t.title, project, provider: t.provider, model: t.model, createdAt: t.createdAt, exportedAt: Date.now(), items: safe }, null, 2);
 }

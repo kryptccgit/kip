@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { hold } from '../lib/hold';
 import { PROVE_HEAD, type ProofResult, type ReviewTourStep } from '@shared/types';
 
 // Comments the person leaves on diff lines in the Changes panel, per thread. They wait here until
@@ -72,6 +73,11 @@ export const useReview = create<ReviewState>((set) => ({
       },
     })),
 }));
+
+hold(() => {
+  const { byThread, tours } = useReview.getState();
+  return Object.values(byThread).some((l) => l.length) || Object.keys(tours).length > 0;
+});
 
 /** Security findings not yet sent to be proven. */
 export const unproven = (list: DiffComment[]): DiffComment[] => list.filter((c) => c.security && !c.proof);

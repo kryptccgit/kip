@@ -13,8 +13,10 @@ import { claudeShare } from '../lib/planCost';
 import { keyLabel, matchKey } from '../lib/keys';
 import { keepDraft, recallList, recallStep, rememberSent, savedDrafts, stash, stashed, subscribeStash, unstash, type Recall } from '../lib/drafts';
 import { CompareDialog } from './CompareDialog';
+import { typingDue } from '../lib/typing';
 import { simpleAgentModes, simpleModes, useSimple } from '../lib/simple';
 import { useApp } from '../state/store';
+import { hold } from '../lib/hold';
 import { useThreadPick } from '../lib/threadPick';
 import { TOKEN_PRESETS } from '@shared/tokenPresets';
 import { ModelMenu } from './ModelMenu';
@@ -25,6 +27,7 @@ import { useDictation } from '../lib/voice';
 import { TALK } from './VoiceSetup';
 import { GlassSegmented } from './glass/GlassSegmented';
 import { cash } from '../lib/screen';
+import { useShell } from '../lib/shell';
 
 const SELECT = 'glass-chip max-w-[240px] cursor-pointer appearance-none truncate [field-sizing:content] rounded-lg bg-transparent px-2.5 py-1.5 text-xs font-semibold text-white/80 outline-none hover:text-white focus:border-krypt-purple/60';
 
@@ -65,6 +68,8 @@ let pendingSeq = 1;
 
 /** Each thread's unsent text and files. Outside the component, so they outlive it (the pane unmounts while a thread loads). The text outlives the app too. */
 const drafts = new Map<string, { text: string; atts: Pending[] }>(savedDrafts().map((d) => [d.tid, { text: d.text, atts: [] }]));
+// Files are only here, and so is a text too long to save.
+hold(() => [...drafts].some(([tid, d]) => d.atts.length > 0 || (!!d.text.trim() && !savedDrafts().some((x) => x.tid === tid && x.text === d.text))));
 /** The threads whose message box is on screen now. */
 const boxes = new Set<string>();
 
@@ -638,6 +643,8 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
   const [stuck, setStuck] = useState(false);
   /** A queued message's editor is open: the queue stops at that one (queue.editing in main). */
   const [rewriting, setRewriting] = useState(false);
+  // A card standing off the window's bottom edge (settings.shell). A side pane has no room for the margin, and a low window none for more than the usual one.
+  const floating = useShell().composer === 'floating' && !side;
   useEffect(() => {
     setStuck(false);
     if (running || !queued.length) return;
@@ -658,7 +665,7 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
   const inMenu = (o: { category?: string; choices: Array<{ value: string }> }): boolean => o.category === 'model' && !!prov?.agentModels?.length && o.choices.every((c) => prov.agentModels!.some((m) => m.value === c.value));
 
   return (
-    <div className="mx-auto w-full max-w-[var(--k-read)] px-8 pb-6">
+    <div className={cls('mx-auto w-full max-w-[var(--k-read)]', floating ? 'px-10 pb-10 pt-1 [@media(max-height:700px)]:px-8 [@media(max-height:700px)]:pb-6 [@media(max-height:700px)]:pt-0' : 'px-8 pb-6')}>
       <ThreadNotes meta={meta} running={running} />
       <div className="relative">
         {menuOpen && (
@@ -761,8 +768,10 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
             void addFiles([...e.dataTransfer.files]);
           }}
           className={cls(
-            'glass-card rounded-2xl p-3 focus-within:shadow-[var(--glass-highlight),var(--glass-shadow),0_0_0_1px_rgba(255,255,255,0.14)]',
-            dragging && 'shadow-[0_0_0_1px_rgba(255,255,255,0.4)]',
+            floating
+              ? 'glass-card rounded-3xl p-3.5 [box-shadow:var(--glass-highlight),0_28px_60px_-16px_rgb(0_0_0/calc(0.9*var(--k-shade,1))),0_0_0_1px_rgb(var(--k-ink)_/_0.08)] focus-within:[box-shadow:var(--glass-highlight),0_28px_60px_-16px_rgb(0_0_0/calc(0.9*var(--k-shade,1))),0_0_0_1px_rgb(var(--k-ink)_/_0.2)]'
+              : 'glass-card rounded-2xl p-3 focus-within:shadow-[var(--glass-highlight),var(--glass-shadow),0_0_0_1px_rgb(var(--k-ink)_/_0.14)]',
+            dragging && 'shadow-[0_0_0_1px_rgb(var(--k-ink)_/_0.4)]',
           )}
         >
           {atts.length > 0 && (
@@ -783,6 +792,8 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
             value={text}
             onChange={(e) => {
               setText(e.target.value);
+              // A moment later: the letter is on the screen first.
+              if (!running && e.target.value.trim() && typingDue(`${meta.id} ${meta.provider} ${meta.model} ${meta.effort} ${meta.mode}`)) setTimeout(() => window.krypt.typing(meta.id), 50);
               setCaret(e.target.selectionStart);
             }}
             onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}

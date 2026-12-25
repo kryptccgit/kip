@@ -50,6 +50,15 @@ const tasks = new Map<string, { id: string; kind: ReturnType<typeof kindOf> }>()
 /** One set of checks at a time per folder: two test runs in one folder would trip over each other. */
 const chain = new Map<string, Promise<unknown>>();
 
+/** Run something in a folder once the checks before it there are over. */
+export function inTurn(cwd: string, work: () => Promise<void>): Promise<void> {
+  const job = (chain.get(cwd) ?? Promise.resolve()).then(work);
+  const tail = job.catch(() => undefined);
+  chain.set(cwd, tail);
+  void tail.then(() => chain.get(cwd) === tail && chain.delete(cwd));
+  return job;
+}
+
 function saveMeta(tid: string, check: ThreadMeta['check']): void {
   if (!store.thread(tid)) return;
   const m = store.updateThread(tid, { check });
@@ -167,7 +176,7 @@ export function goalChecked(tid: string, turn: string | undefined, ok: boolean):
 function taskTotal(tid: string): { turns: number; cost: number } | undefined {
   const t = tasks.get(tid);
   if (!t) return undefined;
-  const rows = journal.tasks(0, t.id);
+  const rows = journal.tasksIn(tid, t.id);
   return rows.length > 1 && rows.every((r) => r.cost !== null) ? { turns: rows.length, cost: rows.reduce((n, r) => n + (r.cost ?? 0), 0) } : undefined;
 }
 
@@ -214,7 +223,7 @@ export async function onTurn(tid: string, ok: boolean): Promise<void> {
     const steps: Array<{ command: string; ok: boolean; ms: number }> = [];
     let output = '';
     let unrun = false;
-    const job = (chain.get(cwd) ?? Promise.resolve()).then(async () => {
+    await inTurn(cwd, async () => {
       for (const [i, command] of cfg.commands.entries()) {
         if (over()) return;
         saveMeta(tid, { status: 'running', commands: cfg.commands, step: i });
@@ -230,10 +239,6 @@ export async function onTurn(tid: string, ok: boolean): Promise<void> {
         }
       }
     });
-    const tail = job.catch(() => undefined);
-    chain.set(cwd, tail);
-    void tail.then(() => chain.get(cwd) === tail && chain.delete(cwd));
-    await job;
     if (over() || !steps.length) return;
 
     const passed = steps.every((s) => s.ok);

@@ -1,5 +1,5 @@
 // An agent's program, fetched and kept by the app, so the person installs nothing and puts nothing on PATH. Today:
-// OpenCode, from its own releases on GitHub (the same file its installer fetches), and Node.js from nodejs.org, for the
+// OpenCode and Kilo, from their own releases on GitHub (the files their installers fetch), and Node.js from nodejs.org, for the
 // agents that start with npx (Codex, Gemini CLI, Copilot…) on a computer that has none: somebody with only the Codex app
 // has no npx. The copies live in the app's own data folder. A Node on PATH is always used first.
 //
@@ -97,6 +97,21 @@ const KINDS: Kind[] = [
       return null;
     },
     exe: () => (process.platform === 'win32' ? 'opencode.exe' : 'opencode'),
+  },
+  {
+    pid: 'kilo',
+    command: 'kilo',
+    name: 'Kilo',
+    repo: 'Kilo-Org/kilocode',
+    asset() {
+      const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
+      if (!arch) return null;
+      if (process.platform === 'win32') return `kilo-windows-${arch}.zip`;
+      if (process.platform === 'darwin') return `kilo-darwin-${arch}.zip`;
+      if (process.platform === 'linux') return `kilo-linux-${arch}.tar.gz`;
+      return null;
+    },
+    exe: () => (process.platform === 'win32' ? 'kilo.exe' : 'kilo'),
   },
 ];
 

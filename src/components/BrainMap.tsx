@@ -3,14 +3,16 @@ import { Camera, Expand, Minus, Orbit, Pause, Play, Plus, Shrink, Type } from 'l
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { resolver, YOU, type BrainNote } from '@shared/brain';
+import { useAppActive } from '../lib/appActive';
 import { cls } from '../lib/format';
+import { useLookNow } from '../lib/look';
 import { useApp } from '../state/store';
 import { FACE, GLOW, LINE, PLANET, RING, SKY } from './brainShaders';
 
 // The Brain as a small galaxy in 3D: Kip is the planet in the middle, with the notes about the
 // person round him; each project a smaller planet with its notes round it; every [[link]] a thread of light. Places are
-// worked out, not simulated, so nothing overlaps. It turns slowly while the page is open, holds still under the pointer,
-// and is a still picture when motion is turned down.
+// worked out, not simulated, so nothing overlaps. It turns slowly while somebody is at the page (over the whole window: always), holds still under the
+// pointer, and is a still picture when motion is turned down.
 
 type Kind = 'kip' | 'hub' | 'note';
 interface Star {
@@ -190,9 +192,11 @@ interface Calls {
   fit(): void;
   zoom(by: number): void;
   again(): void;
+  /** Moves again, for a moment or for as long as somebody is there. */
+  wake(): void;
   picture(): HTMLCanvasElement | null;
 }
-const NONE: Calls = { build: () => undefined, fit: () => undefined, zoom: () => undefined, again: () => undefined, picture: () => null };
+const NONE: Calls = { build: () => undefined, fit: () => undefined, zoom: () => undefined, again: () => undefined, wake: () => undefined, picture: () => null };
 
 export function BrainMap({
   notes,
@@ -223,8 +227,10 @@ export function BrainMap({
   const [spin, setSpin] = useState(true);
   const [idle, setIdle] = useState(false);
   const [broken, setBroken] = useState(false);
-  const live = useRef({ selected, match, onOpen, names, spin });
-  live.current = { selected, match, onOpen, names, spin };
+  // Filling the window it is there to be watched or filmed, so it goes on by itself.
+  const turns = useAppActive() || !!wide;
+  const live = useRef({ selected, match, onOpen, names, spin, turns });
+  live.current = { selected, match, onOpen, names, spin, turns };
   const [card, setCard] = useState<Hover | null>(null);
   const [links, setLinks] = useState(0);
 
@@ -242,6 +248,9 @@ export function BrainMap({
   useEffect(() => {
     calls.current.again();
   }, [names, selected]);
+  useEffect(() => {
+    if (turns) calls.current.wake();
+  }, [turns, spin]);
 
   // Over the whole window the buttons and the pointer go away by themselves, so it can be filmed.
   useEffect(() => {
@@ -451,6 +460,7 @@ export function BrainMap({
     };
     const go = (to: typeof aim): void => {
       aim = to;
+      wake();
       if (still) paint();
     };
     const fit = (only?: Star): void => {
@@ -628,8 +638,21 @@ export function BrainMap({
       }
     };
 
+    // The shaders are built in the graphics process. Drawing before they are done makes the whole window wait for them,
+    // a quarter of a second on the first visit: until then nothing is drawn and the page answers.
+    let ready = false;
+    // Nobody at the app: it holds still. A frame of it costs more than all the rest of the window at rest. What moves it
+    // again (new notes, a search, a size, the pointer over it) gets as long as a new star takes to grow.
+    let until = 0;
+    const wake = (): void => {
+      if (still || !w) return;
+      until = performance.now() + 1500;
+      if (!frame) frame = requestAnimationFrame(tick);
+    };
     const tick = (now: number): void => {
+      if (ready && !live.current.turns && !aim && !holding && now > until) return void (frame = 0);
       frame = requestAnimationFrame(tick);
+      if (!ready && !(ready = (gl.info.programs as unknown as Array<{ isReady(): boolean }>).every((p) => p.isReady()))) return;
       // Behind the first page it is only a backdrop.
       if (quiet && now - last < 31) return;
       const dt = Math.min(60, now - last);
@@ -685,6 +708,7 @@ export function BrainMap({
         if (!still) frame = requestAnimationFrame(tick);
       } else if (all) fit();
       if (still) paint();
+      wake();
     });
 
     const under = (e: PointerEvent): Star | null => {
@@ -712,9 +736,11 @@ export function BrainMap({
       if (still) paint();
     };
     const down = (e: PointerEvent): void => {
+      wake();
       held = { s: under(e), x: e.clientX, y: e.clientY };
     };
     const move = (e: PointerEvent): void => {
+      wake();
       const b = el.getBoundingClientRect();
       // His eyes follow the pointer.
       [eye.x, eye.y, glance] = [((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2, performance.now() + 4000];
@@ -732,7 +758,10 @@ export function BrainMap({
       hover = null;
       fit(s);
     };
-    const leave = (): void => point(null);
+    const leave = (): void => {
+      wake();
+      point(null);
+    };
     el.style.cursor = 'grab';
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
@@ -743,6 +772,7 @@ export function BrainMap({
       aim = null;
     });
     hands.addEventListener('end', () => {
+      wake();
       holding = false;
       el.style.cursor = hover ? 'pointer' : 'grab';
     });
@@ -753,10 +783,13 @@ export function BrainMap({
         hover = null;
         setCard(null);
         build();
+        wake();
         if (still) paint();
       },
       fit: () => fit(),
+      wake,
       again: () => {
+        wake();
         if (still) paint();
       },
       zoom: (by) => {
@@ -816,6 +849,7 @@ export function BrainMap({
       },
     };
     build();
+    gl.compile(scene, camera);
     size.observe(host);
     return () => {
       cancelAnimationFrame(frame);
@@ -844,9 +878,10 @@ export function BrainMap({
       <Icon className="h-4 w-4" />
     </button>
   );
+  const light = useLookNow((s) => s.light);
   const away = wide && idle;
   return (
-    <div ref={box} className={cls('relative h-full w-full overflow-hidden', away && 'cursor-none [&_canvas]:!cursor-none')} style={wide ? { background: 'radial-gradient(circle at 50% 48%, #130d22, #050509 70%)' } : undefined} data-brain-map={notes.length}>
+    <div ref={box} className={cls('k-dark relative h-full w-full overflow-hidden', light && !wide && 'rounded-xl bg-[#0b0912]', away && 'cursor-none [&_canvas]:!cursor-none')} style={wide ? { background: 'radial-gradient(circle at 50% 48%, #130d22, #050509 70%)' } : undefined} data-brain-map={notes.length}>
       {broken && <div className="flex h-full items-center justify-center px-8 text-center text-sm text-krypt-muted">{quiet ? '' : "This computer can't draw the map. The list on the left opens the same notes."}</div>}
       {card && !quiet && !away && (
         <div

@@ -1,5 +1,5 @@
 // Local voices: replies read aloud by Piper (a free neural text-to-speech program) on this computer, in place of the
-// system's voices. The person downloads Piper and a voice themselves and picks both files in a dialog (`piper:pick`),
+// system's voices. Piper and a voice are fetched on a press in Plugins (packs.ts), or the person picks both files in a dialog (`piper:pick`),
 // never through settings:save, because one of them is a program the app runs. Nothing is sent anywhere.
 //
 // The command line is the standalone binary's, read from Piper's own docs (OHF-Voice/piper1-gpl docs/CLI.md, "Binary

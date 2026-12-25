@@ -12,8 +12,6 @@ One free desktop app for every coding AI: Antigravity, Claude Code, Codex, Copil
 &nbsp;
 [![Windows, macOS, Linux](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-0078D4)](#download)
 &nbsp;
-[![Status: beta](https://img.shields.io/badge/status-beta-F59E0B)](#download)
-&nbsp;
 [![Price: free](https://img.shields.io/badge/price-free-EC4899)](#download)
 &nbsp;
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-A855F7)](#privacy)
@@ -46,7 +44,7 @@ One free desktop app for every coding AI: Antigravity, Claude Code, Codex, Copil
 Kip Agent is a harness, not a model: you bring the AI, and it gives each one the same projects, threads, approvals, diffs, terminal and preview.
 
 > [!WARNING]
-> Agents run commands and edit files on your computer, and most models bill by use. Kip Agent shows what an agent does and asks before the risky parts, but the work and the bill are yours. This is a beta: expect rough edges, and keep your work in git.
+> Agents run commands and edit files on your computer, and most models bill by use. Kip Agent shows what an agent does and asks before the risky parts, but the work and the bill are yours. Keep your work in git.
 
 ## Get started in 5 minutes
 
@@ -57,7 +55,7 @@ Kip Agent is a harness, not a model: you bring the AI, and it gives each one the
    - a model on your own machine through Ollama, LM Studio or llama-server
    - a key for OpenRouter, OpenAI, Groq, xAI, DeepSeek, Kimi, Z.ai or MiniMax
 3. **Turn on other agents if you use them.** Settings, Agent programs: Codex, Gemini CLI, GitHub Copilot, OpenCode, Antigravity, Qwen Code, Grok Build, Krypt Code, or any agent that speaks the Agent Client Protocol. Each keeps its own sign-in.
-4. **Add a project.** A project is a folder on disk, or one of your GitHub repositories: link GitHub in Settings with GitHub Desktop, git's sign-in, the GitHub CLI or a token. Start a thread in it and type what you want done.
+4. **Add a project.** A project is a folder on disk, or one of your GitHub repositories: link GitHub in Plugins with GitHub Desktop, git's sign-in, the GitHub CLI or a token. Start a thread in it and type what you want done.
 5. **Choose how careful.** Every thread has a mode: Ask first, Edit freely, Auto, Plan first or Full access. Start on Ask first and loosen it when you trust the work.
 6. **Set a budget.** Settings, Token use has four presets, from Everything on to Saver. Settings, Rules has a daily and monthly spending ceiling.
 
@@ -89,7 +87,7 @@ What one agent finds out, every other one can look up. The notes are plain Markd
 - **Trimming with a way back.** Long tool output is shortened before the model sees it, and the agent can read the rest back when it needs it. Long files are outlined first.
 - **A usage scan for your own models.** Any model you connect does a few small tasks, the app checks the results, and the cheapest settings that still passed are kept for that model alone. It can also compare your models and offer the cheapest that work for Auto. It spends your tokens, so it shows an estimate first and starts only from its button.
 - **Limits where you can see them.** The sidebar has a ring for every AI you use: plan limits for Claude, Codex, Krypt Code, OpenCode, MiniMax and Z.ai, balances for OpenRouter, DeepSeek and Kimi, and Kip's own token count for the rest. Point at one for its 5-hour, weekly and monthly numbers.
-- **A command line.** `kip new my-project "fix the failing test" --wait` starts a thread on any AI you have and waits for it. `kip status`, `kip read` and `kip send` do the rest, for scripts and other agents. Kip has to be open. Settings, General puts `kip` on your PATH.
+- **A command line.** Type `kip` in any folder for a full chat with any AI you have on: diffs, approvals, switching AI halfway, all in the terminal. `git diff | kip "review this"` works too, and `kip -c` carries on where you left off. It opens Kip if it is closed, and every thread is in the app as well. Scripts and other agents get exit codes and `--json`. [More](docs/cli.md)
 - **Failover.** When a model runs out, the thread moves to the backup you chose and carries on. Free models rotate between services on your one key for each. Accounts are never rotated, and a service's own limits are never worked around.
 
 One measured run so far, 24 coding tasks with hidden checks, cost per passed task against plain Claude Code on Opus 5.5:
@@ -119,6 +117,7 @@ It is one run of each, so read it as a first reading, not a promise. The tasks a
 - **Use my computer.** An agent fills in and presses things in your open apps in the background, while you keep your mouse and keyboard. It asks before it presses Send, Delete or Pay, and it remembers the quickest way that worked, so the next AI goes straight there. Tried on Windows; not yet on a real Mac or Linux desktop.
 - **Plugins and connectors.** Search plugins people share on GitHub, or make and publish your own. MCP servers from a built-in directory or your own config, per project. Tools for databases, code search, Docker, a preview browser, and your own Chrome.
 - **Terminal, preview, voice.** A terminal per thread, a preview pane with an element picker, dictation and read-aloud.
+- **Make it yours.** Backdrops, home screens with widgets, layout, fonts and colours, saved as profiles you swap with one shortcut.
 
 The full list, feature by feature, is in [docs/features.md](docs/features.md).
 
@@ -135,7 +134,7 @@ The full list, feature by feature, is in [docs/features.md](docs/features.md).
 
 ## Bugs and feedback
 
-Settings, General, Logs and bug reports: write what went wrong and press Export logs as zip, then attach it in [Discord](https://discord.gg/muzFKR657F) or an issue. Keys, your home folder and your account name are hidden, and nothing is sent by the app: look through it first.
+Settings, General, Logs and bug reports: write what went wrong, drop in screenshots or notes, and press Export logs as zip, then attach it in [Discord](https://discord.gg/muzFKR657F) or an issue. Keys, your home folder and your account name are hidden (not inside pictures), and nothing is sent by the app: look through it first.
 
 ## Privacy
 
@@ -155,7 +154,7 @@ With Discord open, Rich Presence shows "Kip Agent" and whether an agent is worki
 
 <a href="../../releases/latest"><img src="https://img.shields.io/badge/Download%20Kip%20Agent-A855F7?style=for-the-badge&logo=github&logoColor=white" alt="Download Kip Agent" /></a>
 
-This is a beta. It has been used by hand on Windows 11 only. The Mac and Linux builds are new: each has passed an automatic test that the app starts, and nothing more. [Tell us](https://discord.gg/muzFKR657F) what breaks.
+It has been used by hand on Windows 11 only. The Mac and Linux builds are new: each has passed an automatic test that the app starts, and nothing more. [Tell us](https://discord.gg/muzFKR657F) what breaks.
 
 The files are not signed with a paid certificate yet, so Windows and macOS warn you the first time.
 

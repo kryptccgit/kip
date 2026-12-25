@@ -2,7 +2,7 @@ import { openExternal } from './open';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { shell } from 'electron';
-import { auth, type OAuthClientProvider, type OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { Connector } from '../shared/types';
 import * as secrets from './secrets';
@@ -33,6 +33,10 @@ interface Saved {
   /** The server address the sign-in was for: its tokens never go to another one. */
   url?: string;
 }
+
+/** Loaded on first use: it brings all the message shapes of the MCP SDK with it, and most starts sign in to nothing. */
+const auth = async (...a: Parameters<Auth>): ReturnType<Auth> => (await import('@modelcontextprotocol/sdk/client/auth.js')).auth(...a);
+type Auth = typeof import('@modelcontextprotocol/sdk/client/auth.js').auth;
 
 const key = (cid: string): string => `oauth:${cid}`;
 function read(cid: string): Saved {
@@ -277,21 +281,51 @@ export function cancelSignIn(): void {
 
 const expiresAt = (s: Saved): number | null => (s.tokens?.expires_in && s.at ? s.at + s.tokens.expires_in * 1000 : null);
 
+/**
+ * How long a message waits for a refresh: a token that still works is worth little waiting, one that ran out more, since
+ * without it the connector is missing from the turn. The refresh itself goes on either way.
+ */
+const WAIT_MS = 2000;
+const WAIT_EXPIRED_MS = 8000;
+/** A sign-in server that takes a request and never answers. Long: an answer given up on may hold a refresh token that only comes once. */
+const ANSWER_MS = 60_000;
+
 /** The refresh under way: callers that come in meanwhile share it, so one refresh token is never sent twice. */
-let refreshing: Promise<boolean> | null = null;
+let refreshing: { done: Promise<boolean>; until: number } | null = null;
+/** A refresh that nobody waited for to the end changed a token: the next caller is told. */
+let owed = false;
 
 /**
  * Refresh signed-in connectors whose tokens are about to run out. Never opens
  * a browser. Returns true when a token changed (sessions should reopen).
  */
-export function refreshDue(): Promise<boolean> {
-  return (refreshing ??= refreshNow().finally(() => {
-    refreshing = null;
-  }));
+export async function refreshDue(): Promise<boolean> {
+  if (!refreshing) {
+    const due = dueNow();
+    if (due.length) {
+      const run = { done: refreshAll(due.map((d) => d.c)), until: Date.now() + (due.some((d) => d.end <= Date.now()) ? WAIT_EXPIRED_MS : WAIT_MS) };
+      refreshing = run;
+      void run.done.finally(() => {
+        if (refreshing === run) refreshing = null;
+      });
+    }
+  }
+  const late = owed;
+  owed = false;
+  if (!refreshing) return late;
+  const { done, until } = refreshing;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // One wait for each refresh, however many messages go out meanwhile.
+  const waited = new Promise<null>((r) => (timer = setTimeout(() => r(null), Math.max(0, until - Date.now()))));
+  const changed = await Promise.race([done, waited]);
+  clearTimeout(timer);
+  if (changed === null) void done.then((c) => (owed ||= c));
+  return changed || late;
 }
 
-async function refreshNow(): Promise<boolean> {
-  let changed = false;
+/** Signed-in connectors whose token has run out or soon will, and when. */
+function dueNow(): Array<{ c: Connector; end: number }> {
+  const out: Array<{ c: Connector; end: number }> = [];
   for (const c of store.connectors()) {
     if (!c.enabled || c.auth !== 'oauth' || !c.url) continue;
     const s = read(c.id);
@@ -300,16 +334,28 @@ async function refreshNow(): Promise<boolean> {
     // Early, but never more than a third of a short-lived token's life.
     const early = Math.min(REFRESH_EARLY_MS, ((s.tokens?.expires_in ?? 0) * 1000) / 3);
     if (!s.tokens?.refresh_token || end === null || end - Date.now() > early) continue;
-    const before = s.tokens.access_token;
-    try {
-      // The redirect is not used for a refresh; any registered one will do.
-      await auth(new Provider(c, s.redirect ?? `http://127.0.0.1:${PORTS[0]}/callback`, false), { serverUrl: c.url });
-      changed ||= read(c.id).tokens?.access_token !== before;
-    } catch {
-      // Refresh refused: the person signs in again from Settings.
-    }
+    out.push({ c, end });
   }
-  return changed;
+  return out;
+}
+
+/** Side by side: each has a sign-in server and an entry in the encrypted store of its own. */
+async function refreshAll(list: Connector[]): Promise<boolean> {
+  const all = await Promise.all(
+    list.map(async (c) => {
+      const s = read(c.id);
+      const before = s.tokens?.access_token;
+      try {
+        // The redirect is not used for a refresh; any registered one will do.
+        await auth(new Provider(c, s.redirect ?? `http://127.0.0.1:${PORTS[0]}/callback`, false), { serverUrl: c.url!, fetchFn: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(ANSWER_MS) }) });
+        return read(c.id).tokens?.access_token !== before;
+      } catch {
+        // Refresh refused: the person signs in again from Settings.
+        return false;
+      }
+    }),
+  );
+  return all.includes(true);
 }
 
 /** Connectors that want a sign-in and have none (or whose sign-in ran out with nothing to refresh it). */

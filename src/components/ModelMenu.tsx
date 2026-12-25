@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Search, Settings2 } from 'lucide-react';
 import { useApp } from '../state/store';
 import { closedLabel, parsePick, plainLabel, type PickGroup, type PickOption } from '../lib/models';
+import { outOf, outText, type Out } from '../lib/waitText';
 import { PopMenu } from './PopMenu';
 
 export const MANAGE = '__manage';
@@ -79,6 +80,7 @@ function Panel({ anchor, groups, current, auto, onPick, onClose }: { anchor: DOM
   const [only, setOnly] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const limits = useApp((s) => s.limits);
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
   // What matches the search: a word may be in the heading or in the model's name.
@@ -124,8 +126,11 @@ function Panel({ anchor, groups, current, auto, onPick, onClose }: { anchor: DOM
   const chip = (on: boolean): string =>
     `shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold transition ${on ? 'bg-white/[0.1] text-white' : 'text-white/50 hover:bg-white/[0.06] hover:text-white'}`;
 
-  const row = (o: PickOption, key: string): JSX.Element => {
+  /** Grey and still a pick: the person's own message always goes. `all`: its whole account is out, and the heading says until when. */
+  const row = (o: PickOption, key: string, all: Out | null = null): JSX.Element => {
     const on = o.value === current;
+    const out = outOf(o.value, limits);
+    const say = !!out && out.until !== all?.until;
     return (
       <button
         key={key}
@@ -135,16 +140,17 @@ function Panel({ anchor, groups, current, auto, onPick, onClose }: { anchor: DOM
         disabled={o.disabled}
         data-pick={o.value}
         data-current={on}
-        title={o.disabled ? 'This thread already has history with another agent. Start a new thread to use this one.' : undefined}
+        title={o.disabled ? 'This thread already has history with another agent. Start a new thread to use this one.' : out ? `It is ${outText(out)}. You can still pick it.` : undefined}
         onMouseMove={() => !o.disabled && active !== o.value && setActive(o.value)}
         onClick={() => onPick(o.value)}
-        className={`relative flex w-full items-center gap-2 rounded-lg py-1.5 pl-3 pr-2 text-left text-[13px] disabled:opacity-35 ${active === o.value ? 'bg-white/[0.07] text-white' : on ? 'text-white' : 'text-white/75'}`}
+        className={`relative flex w-full items-center gap-2 rounded-lg py-1.5 pl-3 pr-2 text-left text-[13px] disabled:opacity-35 ${active === o.value ? 'bg-white/[0.07]' : ''} ${out ? 'text-white/40' : on || active === o.value ? 'text-white' : 'text-white/75'}`}
       >
         {/* The one in use: the accent bar on its left and a tick on its right. */}
         {on && <span className="absolute left-0.5 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-krypt-gradient" />}
         <span className={`min-w-0 truncate ${on ? 'font-semibold' : ''}`}>{plainLabel(o)}</span>
         {o.free && <span className="shrink-0 rounded border border-white/15 px-1 text-[10px] leading-4 text-white/55">Free</span>}
-        {on && <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-white/80" strokeWidth={2.5} />}
+        {say && <span className="ml-auto shrink-0 text-[11px] text-white/40">{outText(out)}</span>}
+        {on && <Check className={`${say ? '' : 'ml-auto '}h-3.5 w-3.5 shrink-0 text-white/80`} strokeWidth={2.5} />}
       </button>
     );
   };
@@ -187,13 +193,18 @@ function Panel({ anchor, groups, current, auto, onPick, onClose }: { anchor: DOM
                 <div className="px-3 pb-1 pt-0.5 text-[11px] leading-relaxed text-white/35">Each message goes to the cheapest model that can do it.</div>
               </div>
             )}
-            {seen.map((g) => (
+            {seen.map((g) => {
+              // The whole account is out: every one of its models is, until the same time.
+              const pid = g.options.length ? parsePick(g.options[0].value).pid : '';
+              const out = pid && g.options.every((o) => parsePick(o.value).pid === pid) ? outOf(`${pid}::`, limits) : null;
+              return (
               <div key={g.label} data-heading={g.label} className="pb-1">
                 <div className="flex items-baseline gap-2 px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40">
                   <span className="min-w-0 truncate">{g.label}</span>
+                  {out && <span className="shrink-0 text-[11px] font-normal normal-case tracking-normal">{outText(out)}</span>}
                   {g.options.length > 1 && <span className="ml-auto shrink-0 font-mono normal-case tracking-normal text-white/25">{g.options.length + (g.more?.length ?? 0)}</span>}
                 </div>
-                {g.options.map((o) => row(o, o.value))}
+                {g.options.map((o) => row(o, o.value, out))}
                 {!!g.more?.length && (
                   <button type="button" data-more={g.label} onClick={() => narrow(g.label)} className="flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs text-white/55 hover:bg-white/[0.07] hover:text-white">
                     {g.more.length} more…
@@ -201,7 +212,8 @@ function Panel({ anchor, groups, current, auto, onPick, onClose }: { anchor: DOM
                 )}
                 {g.hint && !words.length && <div className="px-3 pb-1 pt-0.5 text-[11px] leading-relaxed text-white/35">{g.hint}</div>}
               </div>
-            ))}
+              );
+            })}
             {!seen.length && !autoShown && <div className="px-2 py-6 text-center text-xs text-white/40">No model matches.</div>}
             <button type="button" onClick={() => onPick(MANAGE)} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-white/55 hover:bg-white/[0.07] hover:text-white">
               <Plus className="h-3.5 w-3.5" />

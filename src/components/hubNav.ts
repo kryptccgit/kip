@@ -51,7 +51,8 @@ export const NAV: Array<{ group: string; items: HubItem[] }> = [
       { id: 'general', label: 'General', icon: SlidersHorizontal, note: 'Defaults for new threads, voice, notifications, updates and the kip command.' },
       { id: 'overlays', label: 'Overlays', icon: Layers, note: "What the app draws over the rest of your screen: Kip's island, floating Kip, the thread dock and the command center." },
       { id: 'env', label: 'Env variables', icon: Variable, note: 'Variables every thread, agent and terminal starts with, in every project.' },
-      { id: 'appearance', label: 'Appearance', icon: Palette, note: 'Theme, backdrop and glass, text size and fonts, code colours, width and motion.' },
+      // The id is from when the page held the look alone (it was called Appearance).
+      { id: 'appearance', label: 'Customize', icon: Palette, note: 'Make it yours: profiles, backdrops, colours, layout, home screens, text and your own CSS.' },
       { id: 'kip', label: 'Kip', icon: Sparkles, note: 'What Kip remembers, his standing jobs and his task list.' },
       { id: 'keys', label: 'Keyboard', icon: Keyboard, note: 'Every shortcut, and your own keys for them.' },
     ],
@@ -63,6 +64,7 @@ const NAMED = new Map<string, SettingsTab>([
   ...ITEMS.flatMap((i): Array<[string, SettingsTab]> => (i.id === 'plugins' || i.id === 'overview' ? [] : [[i.label, i.id]])),
   ['Rules', 'rules'],
   ['Keys', 'keys'],
+  ['Appearance', 'appearance'],
 ]);
 const NAMED_RE = new RegExp(`(Settings, (?:${[...NAMED.keys()].sort((a, b) => b.length - a.length).join('|')})\\b)`);
 /** A text cut at every settings page it names: `tab` on the pieces that are one. */

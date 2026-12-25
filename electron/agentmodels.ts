@@ -8,7 +8,12 @@
 // output on a service that charges for its other models (a service where every model is priced at zero is a plan or
 // a program on the person's own machine, and its models are not marked). The list is read at most once a day, and only when an agent has ids of that form. It sends nothing of the
 // person's. KRYPT_MODELSDEV_URL points it at a stand-in (development builds).
-import type { AgentModel, AgentState } from '../shared/types';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { zeroNotFree } from '../shared/freepick';
+import type { AgentModel, AgentState, ProviderConfig } from '../shared/types';
+import { isKilo } from './agentpaths';
 import * as store from './store';
 import { testEnv } from './testenv';
 
@@ -66,7 +71,8 @@ function build(a: AgentState): { option: string; models: AgentModel[] } | null {
   const o = a.options.find((x) => x.category === 'model') ?? a.options.find((x) => x.id === 'model');
   if (!o?.choices.length) return null;
   const all = o.choices.map((c) => ({ value: clean(c.value, 200), name: clean(c.name, 80) || clean(c.value, 80) })).filter((c) => c.value);
-  const models: AgentModel[] = all.map((c) => (isFree(c.value) ? { ...c, free: true } : c));
+  const ids = new Set(all.map((c) => c.value));
+  const models: AgentModel[] = all.map((c) => (isFree(c.value) && !zeroNotFree(c.value, ids) ? { ...c, free: true } : c));
   // Over the cap: the free ones stay, then the rest in the agent's own order.
   const kept = models.length > MAX ? [...models.filter((m) => m.free), ...models.filter((m) => !m.free)].slice(0, MAX) : models;
   return { option: o.id, models: kept };
@@ -97,8 +103,12 @@ export function seen(pid: string, a: AgentState | undefined, tell: () => void): 
   });
 }
 
-// A list saved before an id joined KNOWN_FREE is marked as it is read.
-export const known = (pid: string): AgentModel[] => (store.settings().agentModels?.[pid]?.models ?? []).map((m) => (!m.free && KNOWN_FREE.has(m.value.toLowerCase()) ? { ...m, free: true } : m));
+// A list saved before an id joined KNOWN_FREE, or before zeroNotFree, is marked right as it is read.
+export const known = (pid: string): AgentModel[] => {
+  const list = store.settings().agentModels?.[pid]?.models ?? [];
+  const ids = new Set(list.map((m) => m.value));
+  return list.map((m) => (m.free && zeroNotFree(m.value, ids) ? { ...m, free: undefined } : !m.free && KNOWN_FREE.has(m.value.toLowerCase()) ? { ...m, free: true } : m));
+};
 
 /** The model a thread on this agent starts with: the one asked for when the agent has listed it, else '' (the agent's own pick). */
 export const pick = (pid: string, model: string | undefined): string => (model && known(pid).some((m) => m.value === model) ? model : '');
@@ -109,4 +119,23 @@ export function forget(pid: string): void {
   if (!(pid in all)) return;
   delete all[pid];
   store.saveSettings({ agentModels: all });
+}
+
+/**
+ * What a new conversation starts on when nobody picked: '' leaves it to the agent. Kilo starts on whatever paid model
+ * sorts first (a picture model, 7.8.32 and 7.11.2: its issue 16840), which fails without an account and costs money
+ * with one. So it starts on its own free Auto, unless the person set a `model` in Kilo's config.
+ */
+export function startOn(p: ProviderConfig, now: string | undefined, choices: string[]): string {
+  if (!isKilo(p) || !now || isFree(now)) return '';
+  const dir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'kilo');
+  const theirs = ['kilo.jsonc', 'kilo.json'].map((f) => {
+    try {
+      return fs.readFileSync(path.join(dir, f), 'utf8');
+    } catch {
+      return '';
+    }
+  });
+  if ([...theirs, p.env?.KILO_CONFIG_CONTENT ?? '', process.env.KILO_CONFIG_CONTENT ?? ''].some((t) => /"model"\s*:\s*"/.test(t))) return '';
+  return choices.find((c) => /auto\/free$/i.test(c)) ?? choices.find(isFree) ?? '';
 }

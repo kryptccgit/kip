@@ -31,7 +31,7 @@ export function GlassLens({
       style={{
         position: 'absolute', left: 0, top: 0, zIndex: 2, opacity: 0,
         transformOrigin: '50% 50%', willChange: 'transform',
-        borderRadius: radius ?? 10,
+        borderRadius: `calc(${radius ?? 10}px * var(--k-round, 1))`,
       }}
     />
   );
@@ -89,7 +89,7 @@ export function GlassSegmented<T extends string>({
             title={o.title}
             onClick={() => onChange(o.value)}
             className={cls(
-              'relative z-[1] flex items-center gap-1.5 whitespace-nowrap rounded-[10px] font-medium transition-colors duration-200',
+              'relative z-[1] flex items-center gap-1.5 whitespace-nowrap rounded-[calc(10px*var(--k-round,1))] font-medium transition-colors duration-200',
               size === 'xs' ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs',
               on ? 'text-white' : 'text-krypt-muted hover:bg-white/[0.04] hover:text-white',
             )}

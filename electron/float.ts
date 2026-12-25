@@ -1,7 +1,5 @@
-import * as applog from './applog';
-import { BrowserWindow, globalShortcut, Menu, screen } from 'electron';
-import { openExternal } from './open';
-import { onEveryDesktop, overlaysWork } from './overlays';
+import { globalShortcut, Menu, screen, type BrowserWindow } from 'electron';
+import { openOverlay, overlaysWork, watchCursor, type OverlayDeps } from './overlays';
 import { SHORTCUT } from './island';
 import { anchorOf, clampHead, FLOAT_PAD, FLOAT_SIZE, type FloatSize, type Pt } from '../shared/float';
 import type { FloatState } from '../shared/types';
@@ -15,9 +13,7 @@ import type { FloatState } from '../shared/types';
 
 const SIZE = { w: 356 + FLOAT_PAD * 2, h: 580 };
 
-export interface FloatDeps {
-  preload: string;
-  load(win: BrowserWindow, hash: string): void;
+export interface FloatDeps extends OverlayDeps {
   state(): Omit<FloatState, 'at'>;
   size(): FloatSize;
   /** The middle of the head, as saved. */
@@ -36,6 +32,8 @@ interface Box { x: number; y: number; w: number; h: number }
 
 let deps: FloatDeps;
 let win: BrowserWindow | null = null;
+/** Turned on: its window is there, or on its way (openOverlay). */
+let on = false;
 let boxes: Box[] = [];
 let over = false;
 let head: Pt = { x: 0, y: 0 };
@@ -43,7 +41,8 @@ let at: FloatState['at'] = { right: true, bottom: true, room: SIZE.h };
 let drag: { dx: number; dy: number; from: Pt; moved: boolean } | null = null;
 let keyed = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
-let watcher: ReturnType<typeof setInterval> | null = null;
+/** Only while he is dragged: he follows the mouse closer than the shared look at it. */
+let dragging: ReturnType<typeof setInterval> | null = null;
 
 export function init(d: FloatDeps): void {
   deps = d;
@@ -80,58 +79,33 @@ export function place(): void {
 export function show(): void {
   if (!overlaysWork()) return;
   if (win) return place();
+  on = true;
+  openOverlay(deps, 'float', { title: 'Floating Kip', width: SIZE.w, height: SIZE.h }, () => on && !win, made);
+  watchCursor('float', watch);
+}
+
+function made(w: BrowserWindow): void {
+  // A new window has seen nothing yet.
+  win = w;
   lastSent = '';
-  win = new BrowserWindow({
-    // Its own name: a recorder lists windows by title, and picked this see-through one for the app's.
-    title: 'Floating Kip',
-    width: SIZE.w,
-    height: SIZE.h,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    alwaysOnTop: true,
-    show: false,
-    backgroundColor: '#00000000',
-    webPreferences: { preload: deps.preload, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
-  });
-  win.on('page-title-updated', (e) => e.preventDefault());
-  // Never the main window's zoom: the hit test reads the boxes the page reports in its own pixels.
-  win.webContents.setZoomMode('isolated');
-  applog.watch(win.webContents, 'float');
-  win.setAlwaysOnTop(true, 'screen-saver');
-  onEveryDesktop(win);
-  win.setIgnoreMouseEvents(true, { forward: true });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void openExternal(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  over = false;
+  boxes = [];
+  w.setIgnoreMouseEvents(true, { forward: true });
   // The mouse let go somewhere the page did not see it.
-  win.on('blur', () => drop());
-  win.on('closed', () => {
-    win = null;
-    over = false;
-    drag = null;
-    boxes = [];
-  });
-  deps.load(win, 'float');
-  win.once('ready-to-show', () => {
+  w.on('blur', () => drop());
+  w.on('closed', () => void (win === w && (win = null)));
+  w.once('ready-to-show', () => {
+    if (win !== w) return;
     place();
-    if (!deps.quiet()) win?.showInactive();
+    if (!deps.quiet()) w.showInactive();
     push();
   });
-  watcher ??= setInterval(watch, 40);
 }
 
 export function hide(): void {
-  if (watcher) clearInterval(watcher);
-  watcher = null;
+  on = false;
+  watchCursor('float', null);
+  stopDrag();
   win?.destroy();
   win = null;
 }
@@ -140,7 +114,7 @@ export const window = (): BrowserWindow | null => win;
 
 /** Ctrl+Alt+K opens this chat while there is no island to open. Run after either overlay changes. */
 export function syncKey(): void {
-  const want = !!win && !deps.islandOn();
+  const want = on && !deps.islandOn();
   if (want) {
     globalShortcut.unregister(SHORTCUT);
     keyed = globalShortcut.register(SHORTCUT, summon);
@@ -177,9 +151,8 @@ function hit(c: Pt): boolean {
 /** Whether a press here would land on floating Kip (desktop tools ask: his chat is this app's own). */
 export const covers = (p: Pt): boolean => !!win && win.isVisible() && hit(p);
 
-function watch(): void {
+function watch(c: Pt): void {
   if (!win) return;
-  const c = screen.getCursorScreenPoint();
   if (drag) {
     if (!drag.moved && Math.hypot(c.x - drag.from.x, c.y - drag.from.y) < 5) return;
     drag.moved = true;
@@ -194,23 +167,26 @@ function watch(): void {
   win.webContents.send('float:hover', over);
 }
 
+function stopDrag(): void {
+  if (dragging) clearInterval(dragging);
+  dragging = null;
+  drag = null;
+}
+
 /** The mouse went down on the head: it follows the cursor until drop(). */
 export function grab(): void {
   if (!win || drag) return;
   const c = screen.getCursorScreenPoint();
   drag = { dx: c.x - head.x, dy: c.y - head.y, from: c, moved: false };
-  if (watcher) clearInterval(watcher);
-  watcher = setInterval(watch, 12);
+  dragging ??= setInterval(() => watch(screen.getCursorScreenPoint()), 12);
 }
 
 /** Let go. True when it was moved; false is a click. */
 export function drop(): boolean {
   if (!drag) return false;
-  watch();
+  watch(screen.getCursorScreenPoint());
   const { moved } = drag;
-  drag = null;
-  if (watcher) clearInterval(watcher);
-  watcher = win ? setInterval(watch, 40) : null;
+  stopDrag();
   if (moved) {
     deps.saveSpot({ x: Math.round(head.x), y: Math.round(head.y) });
     place();

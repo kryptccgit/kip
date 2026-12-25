@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { DEFAULT_ROUTING, EFFORTS, TIERS, TIER_LABEL, type Effort, type RouteChoice, type RoutingSettings, type Tier } from '@shared/types';
 import { builtinEffort, builtinSource, builtinTiers, routable, serviceTiers, untouched } from '@shared/agentTiers';
 import { modelGroups } from '../../lib/models';
 import { autoLabel } from '../../lib/threadPick';
+import { headRows } from '../../lib/waitText';
 import { useApp } from '../../state/store';
 import { Toggle } from '../ui';
 import { BTN, Heading, Row } from './parts';
 
 // Auto model's tuning: which models make up each tier, how a message is
-// sorted, effort, background work and the Claude plan limit. The engine is
+// sorted, effort, background work and plan limits. The engine is
 // electron/route.ts.
 
 const TIER_NOTE: Record<Tier, string> = {
@@ -37,10 +38,10 @@ export function AutoTab() {
   const settings = useApp((s) => s.settings);
   const save = useApp((s) => s.saveSettings);
   const limits = useApp((s) => s.limits);
-  const claudeOut = useApp((s) => !!s.settings.claudeOut);
+  const providers = useApp((s) => s.providers);
   const r = filled(settings.routing);
   const set = (patch: Partial<RoutingSettings>): void => void save({ routing: { ...r, ...patch } });
-  const use = limits.reduce((m, l) => (l.utilization == null ? m : Math.max(m, l.utilization > 1 ? l.utilization : l.utilization * 100)), -1);
+  const heads = headRows(providers, limits);
 
   return (
     <>
@@ -90,7 +91,7 @@ export function AutoTab() {
         <Row label="Effort follows the tier" hint="Claude models, and for another agent the reasoning level picked for the tier under Agents with their own models (Codex has its own built in). Off: each thread keeps the effort it has.">
           <Toggle on={r.autoEffort} onChange={(v) => set({ autoEffort: v })} />
         </Row>
-        <Row label="Start on the everyday model" hint="A message that only looks hard (it says implement or refactor, it is long, it names many files) starts on the everyday tier. It goes up when a check has failed twice, when you say the last try did not work, or when you ask (use opus, think hard). Your own hard words and Plan mode still go straight to the top. On a 24-task benchmark the tasks sent up on their wording cost four times what the everyday model needed to pass them.">
+        <Row label="Start on the everyday model" hint="A message that only looks hard (it says implement or refactor, it is long, it names many files) starts on the everyday tier. It goes up when a check has failed twice, when you say the last try did not work, or when you ask (use the best model, think hard, or a model of your tiers by name). Your own hard words and Plan mode still go straight to the top. On a 24-task benchmark the tasks sent up on their wording cost four times what the everyday model needed to pass them.">
           <Toggle on={r.cheapFirst !== false} onChange={(v) => set({ cheapFirst: v })} />
         </Row>
         {r.cheapFirst !== false && (
@@ -152,11 +153,20 @@ export function AutoTab() {
         )}
       </div>
 
-      {!claudeOut && (
-        <>
-      <Heading note={`Claude reports how much of your plan's five-hour and weekly limits you've used. ${use >= 0 ? `Now: ${Math.round(use)}%.` : 'No reading yet: one arrives with the next Claude turn.'}`}>Before the Claude plan runs out</Heading>
+      <ShareRows heads={heads} />
+
+      <Heading note="Some AIs say how much of your plan you have used. The figure is the AI's own, from its fullest window.">Before a plan runs out</Heading>
+      <div data-heads className="mb-1 max-w-[420px] space-y-1 text-xs">
+        {heads.map((h) => (
+          <div key={h.id} className="flex justify-between gap-3">
+            <span className="min-w-0 truncate text-white/70">{h.name}</span>
+            <span className="shrink-0 font-mono text-white/85">{h.said}</span>
+          </div>
+        ))}
+        {!heads.length && <div className="text-krypt-muted">No reading yet. One arrives after a turn on an AI that reports its limits.</div>}
+      </div>
       <div className="divide-y divide-white/[0.06]">
-        <Row label="Move work off Claude near the limit" hint="Background work and Quick and Everyday messages go to the first model that isn't Claude in their tier (or the nearest tier with one). Hard messages stay on Claude. Once a limit is reached, everything moves.">
+        <Row label="Move work off an AI near its limit" hint="Background work and Quick and Everyday messages go to another service in their tier (or the nearest tier with one). Hard messages stay. A conversation still in the cache stays until 95%. Once a limit is reached, everything moves. A thread on an agent program keeps to that program's own models.">
           <Toggle on={r.limitGuard.on} onChange={(v) => set({ limitGuard: { ...r.limitGuard, on: v } })} />
         </Row>
         {r.limitGuard.on && (
@@ -171,11 +181,49 @@ export function AutoTab() {
           </Row>
         )}
       </div>
-        </>
-      )}
       <div className="mt-4 text-[11px] leading-relaxed text-white/35">
-        Every routed message shows where it went and why under the message. The Usage page shows what Auto saved against your default model. When a model runs out, the backups in General take over as before, and Auto skips that model for half an hour.
+        Every routed message shows where it went and why under the message. The Usage page shows what Auto saved against your default model. When a model runs out, the backups in General take over as before, and Auto skips that model until its limit resets, or for a while when that is not known.
       </div>
+    </>
+  );
+}
+
+const KIND = { plan: 'your plan', paid: 'charges per use', free: 'free', local: 'on your computer' } as const;
+
+/** Share new work (electron/spread.ts). */
+function ShareRows({ heads }: { heads: ReturnType<typeof headRows> }) {
+  const share = useApp((s) => s.settings.share) ?? { on: false, ais: [] };
+  const save = useApp((s) => s.saveSettings);
+  const providers = useApp((s) => s.providers);
+  const [ais, setAis] = useState<Awaited<ReturnType<typeof window.krypt.shareChoices>>>([]);
+  useEffect(() => {
+    let on = true;
+    void window.krypt.shareChoices().then((l) => on && setAis(l));
+    return () => void (on = false);
+  }, [providers]);
+  const picked = ais.filter((a) => share.ais.includes(a.id));
+  return (
+    <>
+      <Heading note="A new thread starts on whichever of the AIs you tick has room: yours, and the ones Kip, his jobs and teammates start. Naming an AI always wins. A thread stays where it started.">Share new work</Heading>
+      <div className="divide-y divide-white/[0.06]">
+        <Row label="Share new work between AIs" hint="Off: everything starts on your default. On: each AI you tick gets the tasks that start on it and your project's files.">
+          <Toggle on={share.on} onChange={(v) => void save({ share: { ...share, on: v } })} />
+        </Row>
+      </div>
+      {share.on && (
+        <div className="mt-1 max-w-[520px]" role="group" aria-label="AIs that share new work">
+          {ais.map((a) => (
+            <label key={a.id} className="flex cursor-pointer items-center gap-2.5 rounded-md px-1 py-1.5 text-xs hover:bg-white/[0.03]">
+              <input type="checkbox" className="accent-krypt-purple" checked={share.ais.includes(a.id)} onChange={(e) => void save({ share: { ...share, ais: e.target.checked ? [...share.ais, a.id] : share.ais.filter((x) => x !== a.id) } })} />
+              <span className="min-w-0 flex-1 truncate text-white/85">{a.name}</span>
+              <span className="shrink-0 text-white/50">{[KIND[a.kind], heads.find((h) => h.id === a.id)?.said].filter(Boolean).join(', ')}</span>
+            </label>
+          ))}
+          <div className="mt-1 text-[11px] leading-relaxed text-white/45">
+            {picked.length < 2 ? 'Tick at least two. Until then everything starts on your default.' : 'The one with the fewest threads at work goes next, then the one with the most left. Nearly full ones wait. One that charges per use is taken only when no other has room.'}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -267,7 +315,7 @@ function AgentTiers({ r, set }: { r: RoutingSettings; set: (p: Partial<RoutingSe
   };
   return (
     <>
-      <Heading note="Codex, Gemini CLI and the other agents run their own models, and Auto moves an agent between them inside its own session. With nothing picked here an agent's models are sorted by what they cost: hard work on its newest top-priced model, everyday work on the newest at a half to an eighth of that price, quick messages on its cheapest. A model that comes out later is sorted the same way, with no update of the app. Codex also has its model families built in, for when no price is known. Where prices are not known or all the same, quick messages go to a model that calls itself small (Mini, Flash, Lite) and the rest stays on the agent's own model; an agent without one keeps its model and Auto sorts the thinking level. That is a first guess until you tune or pick. Auto never moves a thread from a free model to a paid one, or to another service inside the agent, by itself. Their limits are their own: the Claude plan guard below does not apply.">Agents with their own models</Heading>
+      <Heading note="Codex, Gemini CLI and the other agents run their own models, and Auto moves an agent between them inside its own session. With nothing picked here an agent's models are sorted by what they cost: hard work on its newest top-priced model, everyday work on the newest at a half to an eighth of that price, quick messages on its cheapest. A model that comes out later is sorted the same way, with no update of the app. Codex also has its model families built in, for when no price is known. Where prices are not known or all the same, quick messages go to a model that calls itself small (Mini, Flash, Lite) and the rest stays on the agent's own model; an agent without one keeps its model and Auto sorts the thinking level. That is a first guess until you tune or pick. Auto never moves a thread from a free model to a paid one, or to another service inside the agent, by itself. Their limits are their own: moving work near a limit, below, does not apply.">Agents with their own models</Heading>
       <div className="mb-2.5 space-y-1">
         <Row
           label="Sort agents' models by price"

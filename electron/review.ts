@@ -5,7 +5,8 @@
 // the other thread itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROVE_HEAD, type DiffScope, type ProofResult, type ReviewFinding, type ReviewTourStep, type ThreadMeta } from '../shared/types';
+import { PROVE_HEAD, type DiffScope, type ProofResult, type ReviewFinding, type ReviewTourStep, type ThreadMeta, type TurnEnd } from '../shared/types';
+import { askedAt } from '../shared/turnend';
 import { fence } from './automations';
 import * as store from './store';
 
@@ -137,10 +138,12 @@ export function parseTour(text: string, files: Set<string>): ReviewTourStep[] {
   return steps.slice(0, 6);
 }
 
-/** A turn ended (main's onAttention). The reviewer's answer becomes comments on the diff. */
-export function onTurn(tid: string, ok: boolean): void {
+/** A turn ended (main's onAttention), or its wait for a limit was called off. The reviewer's answer becomes comments on the diff. */
+export function onTurn(tid: string, end: TurnEnd): void {
   const l = live.get(tid);
-  if (!l) return;
+  // Out of quota: its thread goes on by itself at the reset, and the findings come with that turn.
+  if (!l || end === 'waiting') return;
+  const ok = end === 'done';
   const items = store.items(tid);
   const from = items.map((i) => i.kind).lastIndexOf('user');
   const text = items
@@ -151,7 +154,7 @@ export function onTurn(tid: string, ok: boolean): void {
   // A reply with nothing in it is asked for once more (guard.ts): the findings come with that turn, so wait for it, but not forever.
   if (ok && !text.trim() && !l.waited) {
     l.waited = true;
-    setTimeout(() => live.get(tid) === l && onTurn(tid, true), 90_000);
+    setTimeout(() => live.get(tid) === l && onTurn(tid, 'done'), 90_000);
     return;
   }
   live.delete(tid);
@@ -203,9 +206,11 @@ export function parseProof(text: string): ProofResult[] {
  * Any thread's turn ended (main's onAttention): when it answered a request to prove security findings (the person's
  * message starting with PROVE_HEAD), its PROOF lines go to the window, which marks those findings.
  */
-export function proofTurn(tid: string, ok: boolean): void {
+export function proofTurn(tid: string, end: TurnEnd): void {
+  if (end === 'waiting') return;
+  const ok = end === 'done';
   const items = store.items(tid);
-  const from = items.map((i) => i.kind).lastIndexOf('user');
+  const from = askedAt(items);
   const asked = items[from];
   if (!asked || asked.kind !== 'user' || !asked.text.startsWith(PROVE_HEAD)) return;
   const text = items

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { PRESET_REAL, PRESET_TOKENS, TOKEN_PRESETS, tokenPresetOf, tokenPresetPatch, type TokenPresetId } from '@shared/tokenPresets';
+import { deskChosen } from '@shared/desk';
+import { PRESET_REAL, TOKEN_PRESETS, presetStart, tokenPresetOf, tokenPresetPatch, type TokenPresetId } from '@shared/tokenPresets';
 import type { OpenAgent } from '@shared/types';
 import { useApp } from '../../state/store';
 import { cls } from '../../lib/format';
@@ -52,7 +53,7 @@ const COMPACT: [number, string][] = [
  * a terminal sent about 24k on the same machine. A thread on another server carries less (one shell, a
  * shorter skill list). Yours differs with your skills and MCP servers.
  */
-const PRESET_SIZE = (id: TokenPresetId): string => `starts at ${PRESET_TOKENS[id] / 1000}k`;
+const PRESET_SIZE = (id: TokenPresetId, desk: boolean): string => `starts at ${presetStart(id, desk) / 1000}k`;
 
 /** What the preset did to a whole task in the benchmark (PRESET_REAL), or why there is no figure. */
 const realLine = (id: TokenPresetId): string => {
@@ -90,7 +91,7 @@ export function TokensTab() {
           >
             <div className="flex items-baseline gap-2 text-sm font-semibold text-white">
               {p.label}
-              <span className="font-mono text-[11px] font-normal text-white/45">{PRESET_SIZE(p.id)}</span>
+              <span className="font-mono text-[11px] font-normal text-white/45">{PRESET_SIZE(p.id, deskChosen(settings, window.krypt.platform) !== 'off')}</span>
             </div>
             <div className="mt-1 text-xs leading-relaxed text-white/55">{p.note}</div>
             <div className="mt-1 text-xs leading-relaxed text-white/70">{realLine(p.id)}</div>
@@ -235,6 +236,9 @@ export function TokensTab() {
         </Row>
         <Row label="Keep an agent open for its background work" hint="Off: an idle agent closes after the time above, and a dev server or watcher it left running stops with it (the thread says so). On: it stays open while that work runs, four hours at most, and keeps its memory.">
           <Toggle on={settings.idleKeepBusy === true} onChange={(v) => void save({ idleKeepBusy: v })} />
+        </Row>
+        <Row label="Start the agent while you type" hint="Off: a closed thread's agent starts when you press Send. On: it opens as you begin to write, so the reply starts sooner. Costs no tokens. One at a time; it closes a minute after your last key if you send nothing, and is left out when memory is short or a hook of yours runs when an agent starts or ends.">
+          <Toggle on={settings.openAhead === true} onChange={(v) => void save({ openAhead: v })} />
         </Row>
         {window.krypt.platform !== 'darwin' && (
           <Row label="Close idle agents when memory is short" hint="Checked every 30 seconds: when the computer has less free memory than this, every idle agent closes. Agents at work are never closed.">

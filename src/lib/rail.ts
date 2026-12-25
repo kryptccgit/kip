@@ -1,21 +1,22 @@
 // Which icons sit on the left bar and which wait behind its three dots. Home, the dots and Settings are fixed, and
-// so are Krypt's own links (krypt.cc, Discord, X) at the bottom: they are never in this list, so nothing unpins them.
+// so are Krypt's own links (krypt.cc, Discord) at the bottom: they are never in this list, so nothing unpins them.
 
-/** Every icon that can be pinned, in the order the menu lists them. */
-export const RAIL_IDS = ['search', 'brain', 'automations', 'workflows', 'activity', 'board', 'plugins', 'agents', 'repings', 'plates', 'models', 'connectors', 'overlays', 'computers'] as const;
+import { RAIL_IDS } from '@shared/profile';
+
+export { RAIL_IDS };
 export type RailId = (typeof RAIL_IDS)[number];
 
 /** On the bar until the person changes it. */
-export const RAIL_DEFAULT: RailId[] = ['search', 'brain', 'automations', 'board', 'activity', 'plugins', 'agents'];
+export const RAIL_DEFAULT: RailId[] = ['list', 'search', 'brain', 'automations', 'board', 'activity', 'plugins', 'agents'];
 
-/** Simple's bar until the person changes it: Home, the Brain and Settings. Its other pages wait behind the dots. */
-export const RAIL_SIMPLE: RailId[] = ['brain'];
+/** Simple's bar until the person changes it: Home, the threads, the Brain and Settings. Its other pages wait behind the dots. */
+export const RAIL_SIMPLE: RailId[] = ['list', 'brain'];
 
 /** What Simple leaves out everywhere; a pin on one is kept for when the person goes back to Advanced. */
 const ADVANCED: RailId[] = ['workflows', 'agents', 'repings', 'plates', 'models', 'connectors', 'overlays'];
 
 /** Icons that came after people had pinned theirs: on the bar until they are unpinned, first in line. */
-const LATER: RailId[] = ['brain'];
+const LATER: RailId[] = ['list', 'brain'];
 
 const pinsOf = (saved: string[] | undefined, seen: string[] = [], simple = false): RailId[] =>
   saved ? [...new Set([...LATER.filter((id) => !seen.includes(id) && !saved.includes(id)), ...saved])].filter((id): id is RailId => (RAIL_IDS as readonly string[]).includes(id)) : simple ? RAIL_SIMPLE : RAIL_DEFAULT;
@@ -30,9 +31,9 @@ export function railSplit(saved: string[] | undefined, simple: boolean, seen?: s
   return { pinned: pins.filter(ok), rest: RAIL_IDS.filter((id) => ok(id) && !pins.includes(id)) };
 }
 
-/** Pin or unpin one: a new pin goes last. */
+/** Pin or unpin one: a new pin goes last, the threads' button under Home. */
 export function railToggle(saved: string[] | undefined, id: RailId, seen?: string[], simple = false, linked = false): RailId[] {
   // Turned off, its pin is kept for when it is on again.
   const pins = linked ? withFar(pinsOf(saved, seen, simple), seen, true) : pinsOf(saved, seen, simple);
-  return pins.includes(id) ? pins.filter((x) => x !== id) : [...pins, id];
+  return pins.includes(id) ? pins.filter((x) => x !== id) : id === 'list' ? [id, ...pins] : [...pins, id];
 }

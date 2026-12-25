@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { Item, ThreadMeta } from '@shared/types';
+import { goesAlong } from '../lib/hold';
 import { useApp } from '../state/store';
 
 /** Krypt Code's id among the agents (shared/presets.ts). */
 const KRYPT_CODE = 'kryptcode';
 const NONE: Item[] = [];
 // Closed with the X: gone for that refusal, in every pane, until the app restarts.
-const closed = new Set<string>();
+const closed = goesAlong<true>('code-tip');
 
 /** The refusal card of the turn the thread is on: the latest one with no message from the person after it. */
 function lastDeclined(items: Item[]): string | null {
@@ -53,7 +54,7 @@ export function KryptCodeTip({ meta }: { meta: ThreadMeta }) {
         </button>
         <button
           onClick={() => {
-            closed.add(id);
+            closed.set(id, true);
             redraw((n) => n + 1);
           }}
           className="rounded-md p-1 text-white/45 hover:bg-white/10 hover:text-white"

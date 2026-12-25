@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app, type WebContents } from 'electron';
-import type { LogLine } from '../shared/types';
+import { REPORT_FILES, type LogLine, type ReportFile } from '../shared/types';
 import { redact } from './activity';
 import type { ZipFile } from './zip';
 
@@ -99,6 +99,8 @@ export function init(): void {
   };
   console.error = (...a: unknown[]) => {
     original.error(...a);
+    // One long line for every Claude turn, about tools the app lets through on purpose: it buries what matters in a report.
+    if (typeof a[0] === 'string' && a[0].includes('CLAUDE_SDK_CAN_USE_TOOL_SHADOWED')) return;
     write('error', 'console', a.map((x) => (typeof x === 'string' ? x : describe(x))).join(' '));
   };
   process.on('uncaughtException', (e) => {
@@ -192,9 +194,36 @@ export function safeSettings(s: object): Record<string, boolean | number | strin
   return out;
 }
 
+/** The files the person added, as they came over from the window: anything that is not a named file is dropped, and no more than a report may carry. */
+export function reportFiles(from: unknown): ReportFile[] {
+  const out: ReportFile[] = [];
+  let bytes = 0;
+  for (const f of Array.isArray(from) ? from : []) {
+    const { name, data } = (f ?? {}) as Partial<ReportFile>;
+    if (typeof name !== 'string' || !(data instanceof Uint8Array)) continue;
+    bytes += data.byteLength;
+    if (out.length === REPORT_FILES.most || bytes > REPORT_FILES.bytes) throw new Error(`A report takes up to ${REPORT_FILES.most} files and ${REPORT_FILES.bytes / 1e6} MB.`);
+    out.push({ name, data });
+  }
+  return out;
+}
+
+/** A file's words, or null for a picture and anything else that is not text. Windows programs still write UTF-16. */
+function wordsOf(data: Uint8Array): string | null {
+  const wide = data[0] === 0xff && data[1] === 0xfe ? 'utf-16le' : data[0] === 0xfe && data[1] === 0xff ? 'utf-16be' : null;
+  if (!wide && data.includes(0)) return null;
+  try {
+    return new TextDecoder(wide ?? 'utf-8', { fatal: true }).decode(data);
+  } catch {
+    return null;
+  }
+}
+
 export interface ExportParts {
   /** What the person wrote about the problem. */
   note: string;
+  /** Files they added: text is cleaned like the logs, the rest goes in as it is. */
+  files?: ReportFile[];
   /** Lines about the app and the computer. */
   about: string[];
   settings: object;
@@ -211,12 +240,23 @@ export function bundle(p: ExportParts): ZipFile[] {
   const lines = days.flatMap((d) => parse(d.text).reverse());
   const count = (l: Level): number => lines.filter((x) => x.level === l).length;
   const last = lines.filter((l) => l.level === 'error').slice(0, 20);
+  const taken = new Set<string>();
+  const added = (p.files ?? []).map((f) => {
+    // A name of its own in the zip, with nothing in it that is a folder to whoever unpacks it.
+    const plain = tidy(f.name).replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(-120) || 'file';
+    let name = plain;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${i}-${plain}`;
+    taken.add(name.toLowerCase());
+    const words = wordsOf(f.data);
+    return { name: `added/${name}`, data: words === null ? Buffer.from(f.data) : tidy(words) };
+  });
   const report = [
     'Kip Agent bug report',
     `Made ${new Date().toISOString()}. Keys and tokens are hidden, the home folder reads as ~ and the account name as <user>. Look through it before you send it.`,
     '',
     'WHAT HAPPENED',
     p.note.trim() || '(nothing written)',
+    ...(added.length ? ['', 'FILES ADDED', ...added.map((f) => f.name)] : []),
     '',
     'THE APP',
     ...p.about,
@@ -228,6 +268,7 @@ export function bundle(p: ExportParts): ZipFile[] {
   ].join('\n');
   return [
     { name: 'report.txt', data: tidy(report) },
+    ...added,
     { name: 'settings.json', data: JSON.stringify(safeSettings(p.settings), null, 2) },
     { name: 'scans.json', data: tidy(JSON.stringify(p.scans, null, 2)) },
     ...days.map((d) => ({ name: `krypt-agent-${d.day}.log`, data: tidy(d.text) })),

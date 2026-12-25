@@ -2,16 +2,18 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { createPortal, flushSync } from 'react-dom';
 import { kept } from '../lib/kept';
 import { Brain, Check, ListTree, Images, Quote, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Copy, FileText, GitFork, Loader2, ShieldAlert, Undo2, X, ClipboardList, HelpCircle, KeyRound, Gauge, Hand, BookmarkPlus, MonitorPlay, Square, Volume2 } from 'lucide-react';
-import { KIP, firstModel } from '@shared/types';
+import { deskPatch, deskReach, pinned } from '@shared/desk';
+import { KIP, TIERS, firstModel } from '@shared/types';
 import type { Attachment, Item, QuestionSpec } from '@shared/types';
 import { cls, smallUsd } from '../lib/format';
 import { keyLabel } from '../lib/keys';
 import * as speech from '../lib/speak';
 import { ALLOW_DENY, answerName, askTitle, automationAsk, plainAsk, useSimple } from '../lib/simple';
 import { useApp } from '../state/store';
+import { goesAlong, hold } from '../lib/hold';
 import { settingsLinks } from './hubNav';
 import { RotateTip } from './Loops';
-import { waitsFirst, WAITS_NOTE } from '@shared/plain';
+import { askFields, kipWaits, waitsFirst, WAITS_NOTE } from '@shared/plain';
 import { CHECKS_HEAD } from '@shared/work';
 import { DidLine, SentBack, VerdictButton, VerdictDetail, verdict } from './Checks';
 import { FindBar } from './FindBar';
@@ -20,7 +22,9 @@ import { Markdown } from './Markdown';
 import { ThreadId, useThreadId } from '../lib/threadCtx';
 import { openRef } from '../lib/fileLinks';
 import { madePage } from '../lib/madePage';
-import { quietBefore, saidTwice } from '../lib/working';
+import { all, around, cut, fill, pace, sound, within, type Drawn, type Gap } from '../lib/drawn';
+import { useRowsIn } from '../lib/enter';
+import { answers, quietBefore, saidTwice } from '../lib/working';
 import { FileDiff, LookDetail, ToolInputBody, lookFor } from './tools';
 import { ReceiptButton } from './Receipt';
 import { ClaudeSignInButton } from './ClaudeSignIn';
@@ -53,7 +57,25 @@ function AttachmentList({ list }: { list: Attachment[] }) {
   );
 }
 
-const UserBubble = memo(function UserBubble({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+/** On the newest Auto line: the same thing again, one step up. Auto stays on. */
+function BiggerModel() {
+  const tid = useThreadId();
+  const toast = useApp((s) => s.toast);
+  const [busy, setBusy] = useState(false);
+  const go = async (): Promise<void> => {
+    setBusy(true);
+    const err = await window.krypt.biggerModel(tid).catch((e) => (e as Error).message);
+    setBusy(false);
+    if (err) toast('warn', err);
+  };
+  return (
+    <button data-bigger type="button" disabled={busy} onClick={() => void go()} title="Not good enough? The agent tries again on a bigger model. Auto stays on." className="shrink-0 rounded px-1 font-semibold text-white/55 hover:bg-white/10 hover:text-white disabled:opacity-40">
+      Bigger model
+    </button>
+  );
+}
+
+const UserBubble = memo(function UserBubble({ item, bigger }: { item: Extract<Item, { kind: 'user' }>; bigger: boolean }) {
   const simple = useSimple();
   const { rewind } = useContext(Actions);
   const [menu, setMenu] = useState<false | 'down' | 'up'>(false);
@@ -70,10 +92,13 @@ const UserBubble = memo(function UserBubble({ item }: { item: Extract<Item, { ki
   return (
     <div className="group/u flex scroll-mt-4 flex-col items-end" data-user-id={item.id}>
       {item.attachments?.length ? <AttachmentList list={item.attachments} /> : null}
-      {item.text && <div data-find="" className="k-read glass-tile max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md px-4 py-2.5 text-sm text-white/95">{tidy(item.text)}</div>}
+      {item.text && <div data-find="" className="k-mine k-read glass-tile max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md px-4 py-2.5 text-sm text-white/95">{tidy(item.text)}</div>}
       {item.routed && (
-        <div className="mt-1 max-w-[80%] truncate text-[10.5px] text-white/35" title={item.routed.why}>
-          {simple ? `Auto picked ${item.routed.label.split(' · ')[0]}` : `Auto → ${item.routed.label} · ${item.routed.why}`}
+        <div className="mt-1 flex max-w-[80%] items-center gap-1.5 text-[10.5px] text-white/35">
+          <span className="min-w-0 truncate" title={item.routed.why}>
+            {simple ? `Auto picked ${item.routed.label.split(' · ')[0]}` : `Auto → ${item.routed.label} · ${item.routed.why}`}
+          </span>
+          {bigger && <BiggerModel />}
         </div>
       )}
       <div ref={box} className="relative mt-1 flex gap-0.5 opacity-0 transition group-hover/u:opacity-100 has-[:focus-visible]:opacity-100" style={menu ? { opacity: 1 } : undefined}>
@@ -203,7 +228,7 @@ function CheckpointCard({ item, decide }: { item: Extract<Item, { kind: 'checkpo
     );
   }
   return (
-    <div className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgba(251,191,36,0.35), 0 0 30px -14px rgba(245,158,11,0.55), var(--glass-shadow)' }}>
+    <div data-guard className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgba(251,191,36,0.35), 0 0 30px -14px rgba(245,158,11,0.55), var(--glass-shadow)' }}>
       <div className="flex items-start gap-3">
         <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
         <div className="min-w-0 flex-1">
@@ -254,7 +279,7 @@ function SecretCard({ item }: { item: Extract<Item, { kind: 'secret' }> }) {
       .finally(() => setBusy(false));
   };
   return (
-    <div data-secret-card="pending" className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.22), var(--glass-shadow)' }}>
+    <div data-guard data-secret-card="pending" className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--k-ink) / 0.22), var(--glass-shadow)' }}>
       <div className="flex items-start gap-3">
         <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
         <div className="min-w-0 flex-1">
@@ -311,7 +336,7 @@ function HandoverCard({ item, decide }: { item: Extract<Item, { kind: 'handover'
     );
   }
   return (
-    <div className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.22), var(--glass-shadow)' }}>
+    <div data-guard className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--k-ink) / 0.22), var(--glass-shadow)' }}>
       <div className="flex items-start gap-3">
         <Hand className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
         <div className="min-w-0 flex-1">
@@ -379,7 +404,7 @@ function MemoryCard({ item, decide }: { item: Extract<Item, { kind: 'memory' }>;
     );
   }
   return (
-    <div className="glass-card animate-pop-in rounded-2xl p-4">
+    <div data-guard className="glass-card animate-pop-in rounded-2xl p-4">
       <div className="flex items-start gap-3">
         <BookmarkPlus className="mt-0.5 h-4 w-4 shrink-0 text-krypt-purple" />
         <div className="min-w-0 flex-1">
@@ -477,6 +502,7 @@ function Working({ since, after, tid }: { tid?: string; /** Changes whenever som
     return () => clearInterval(t);
   }, [since]);
   const doing = useApp((s) => (tid ? s.doing[tid] : undefined));
+  const live = useApp((s) => s.showLive || s.activeThreadId !== tid);
   if (quiet < after) return null;
   // Heard in the last few seconds, and after the newest thing on screen: else it is about an earlier step.
   const now = doing && Date.now() - doing.at < 12_000 && doing.at > Date.now() - quiet * 1000 ? doing : undefined;
@@ -494,6 +520,11 @@ function Working({ since, after, tid }: { tid?: string; /** Changes whenever som
           {now.what === 'thinking' ? 'Thinking' : 'Writing the next step'}, {now.chars.toLocaleString()} characters so far{now.model ? ` · ${now.model}` : ''}
         </span>
       )}
+      {tid && !live && (
+        <button onClick={() => useApp.getState().setShowLive(true)} className="shrink-0 text-krypt-purple hover:text-white">
+          Watch live
+        </button>
+      )}
     </div>
   );
 }
@@ -509,8 +540,8 @@ function ApprovalCard({ item, decide }: { item: Extract<Item, { kind: 'approval'
   const simple = useSimple();
   const automations = useApp((s) => s.automations);
   const named = simple ? automationAsk(item.toolName, item.input, automations) : null;
-  // The mode an automation of Kip's gets is the strictest of these (kipMode in kip.ts).
-  const waits = useApp((s) => waitsFirst(String(item.input?.mode ?? ''), s.settings.defaultMode, s.settings.kipMaxMode));
+  // The mode an automation of Kip's gets: the one named on this card, else within these (kipMode in kip.ts).
+  const waits = useApp((s) => item.input?.mode ? waitsFirst(String(item.input.mode)) : kipWaits(s.settings));
   // Once answered, an approval shrinks to one line: the tool card above already shows what ran.
   if (!pending) {
     return (
@@ -526,13 +557,14 @@ function ApprovalCard({ item, decide }: { item: Extract<Item, { kind: 'approval'
   return (
     <div
       data-ask={item.status}
+      data-guard={pending || undefined}
       className={cls('glass-card rounded-2xl p-4', pending && 'animate-pop-in')}
       style={pending ? { boxShadow: 'inset 0 0 0 1px rgba(251,191,36,0.35), 0 0 30px -14px rgba(245,158,11,0.55), var(--glass-shadow)' } : undefined}
     >
       <div className="flex items-start gap-3">
         <ShieldAlert className={cls('mt-0.5 h-4 w-4 shrink-0', pending ? 'text-amber-300' : item.status === 'allowed' ? 'text-emerald-400' : 'text-rose-400')} />
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-white">{simple ? (named?.title ?? askTitle(item.toolName, item.toolKind)) : item.title || `Allow ${look.verb.toLowerCase()}?`}</div>
+          <div className="text-sm font-semibold text-white">{simple ? (named?.title ?? askTitle(item.toolName, item.toolKind)) : item.title || (item.toolName === 'mcp__desktop__handover' ? 'Let this thread use your computer?' : `Allow ${look.verb.toLowerCase()}?`)}</div>
           {look.detail && item.toolName !== 'mcp__desktop__do' && (
             // A command keeps its line breaks: joined into one line, all of it can read as a comment.
             <div className={cls('mt-1 break-all text-xs text-white/70', look.mono && 'max-h-[240px] overflow-auto whitespace-pre-wrap font-mono')}>
@@ -550,7 +582,7 @@ function ApprovalCard({ item, decide }: { item: Extract<Item, { kind: 'approval'
           {/* An ACP agent's call is shown in full in the tool card just above. */}
           {pending && (!item.options || item.toolName === 'mcp__desktop__do') && (
             <div className="mt-2">
-              <ToolInputBody name={item.toolName} input={named?.fields ?? item.input} />
+              <ToolInputBody name={item.toolName} input={named?.fields ?? askFields(item.toolName, item.input)} />
             </div>
           )}
           {pending && item.options ? (
@@ -611,6 +643,7 @@ function ApprovalCard({ item, decide }: { item: Extract<Item, { kind: 'approval'
  * drafts in Composer.tsx). Dropped once the card is answered.
  */
 const unsent = new Map<string, unknown>();
+hold(() => [...unsent.values()].some((v) => (v && typeof v === 'object' ? Object.values(v).some((x) => x?.length) : !!v)));
 function useUnsent<T>(key: string, on: boolean, init: T): [T, Dispatch<SetStateAction<T>>] {
   const [v, setV] = useState<T>(() => (on && unsent.has(key) ? (unsent.get(key) as T) : init));
   useEffect(() => {
@@ -641,7 +674,7 @@ function QuestionCard({ item, decide }: { item: Extract<Item, { kind: 'question'
   };
   const complete = item.questions.every((q) => (picked[q.question]?.length ?? 0) > 0 || other[q.question]?.trim());
   return (
-    <div className="glass-card rounded-2xl p-4" style={pending ? { boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.22), var(--glass-shadow)' } : undefined}>
+    <div data-guard={pending || undefined} className="glass-card rounded-2xl p-4" style={pending ? { boxShadow: 'inset 0 0 0 1px rgb(var(--k-ink) / 0.22), var(--glass-shadow)' } : undefined}>
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
         <HelpCircle className="h-4 w-4 text-krypt-purple" /> The agent has a question
       </div>
@@ -696,7 +729,7 @@ function PlanCard({ item, decide }: { item: Extract<Item, { kind: 'plan' }>; dec
   const [mine, setMine] = useUnsent<string | null>(`mine:${item.id}`, pending, null);
   const changed = mine !== null && mine.trim() !== '' && mine.trim() !== item.plan.trim();
   return (
-    <div className="glass-card rounded-2xl p-5" style={pending ? { boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.22), var(--glass-shadow)' } : undefined}>
+    <div data-guard={pending || undefined} className="glass-card rounded-2xl p-5" style={pending ? { boxShadow: 'inset 0 0 0 1px rgb(var(--k-ink) / 0.22), var(--glass-shadow)' } : undefined}>
       <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
         <ClipboardList className="h-4 w-4 text-krypt-purple" /> Plan
         {item.edited && <span className="text-[11px] font-normal text-white/45">your version</span>}
@@ -752,7 +785,7 @@ function SigninCard({ item, decide }: { item: Extract<Item, { kind: 'signin' }>;
   }
   const anyTerminal = item.methods.some((m) => m.terminal);
   return (
-    <div className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.22), var(--glass-shadow)' }}>
+    <div data-guard className="glass-card animate-pop-in rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--k-ink) / 0.22), var(--glass-shadow)' }}>
       <div className="flex items-start gap-3">
         <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-krypt-purple" />
         <div className="min-w-0 flex-1">
@@ -983,6 +1016,19 @@ const linked = (text: string): React.ReactNode[] =>
 
 /** What electron/runner.ts writes when a free model hands over to the next. */
 const ROTATED = /^Free rotation: .* Moved to /;
+/** Turns Desktop control on, on a press. The message is sent again by the person, who then sees the card that hands it over. */
+function DesktopOn() {
+  const tid = useThreadId();
+  const pin = useApp((s) => pinned(s.threads.find((t) => t.id === tid)));
+  const on = useApp((s) => deskReach(s.settings, window.krypt.platform, pin) !== 'off');
+  if (on) return <span className="ml-3 text-white/70">It is on now. Send your message again. If this agent still can’t, start a new thread.</span>;
+  return (
+    <button data-desktop-on onClick={() => void useApp.getState().saveSettings(deskPatch(useApp.getState().settings, 'act', pin))} title="Agents can then work in your open apps. Each thread still asks you first, and Ctrl+Alt+End takes it back." className="ml-3 font-semibold text-white/85 underline decoration-white/25 underline-offset-2 hover:text-white">
+      Turn it on
+    </button>
+  );
+}
+
 function Notice({ item }: { item: Extract<Item, { kind: 'notice' }> }) {
   const tid = useThreadId();
   // The first free rotation in a thread explains itself, until the person has closed that once.
@@ -1004,6 +1050,7 @@ function Notice({ item }: { item: Extract<Item, { kind: 'notice' }> }) {
           Look at them
         </button>
       )}
+      {item.desktopOff && <DesktopOn />}
       {canGoOn && (
         <button data-carry-on onClick={() => void window.krypt.send(tid!, 'Carry on from where you stopped.')} className="ml-3 font-semibold text-white/85 underline decoration-white/25 underline-offset-2 hover:text-white">
           Carry on
@@ -1020,8 +1067,11 @@ function Notice({ item }: { item: Extract<Item, { kind: 'notice' }> }) {
   );
 }
 
-/** A piece of the agent's reply. Its buttons float over the top right corner on hover, so they take no room in the column. */
-const TextBlock = memo(function TextBlock({ id, text, nested }: { id: string; text: string; nested: boolean }) {
+/**
+ * A piece of the agent's reply. The end of a finished answer has its buttons under it, always there, and `answer` is what
+ * Copy takes. The pieces between tool calls show theirs over the top right corner on hover, so they take no room.
+ */
+const TextBlock = memo(function TextBlock({ id, text, nested, answer }: { id: string; text: string; nested: boolean; answer?: string }) {
   const piperOn = useApp((s) => !!s.settings.piper && !!s.settings.piperProgram && !!s.settings.piperModel);
   const readOn = useApp((s) => s.settings.readAloud !== false) && (speech.available() || piperOn);
   const voice = useApp((s) => s.settings.readVoice);
@@ -1031,26 +1081,31 @@ const TextBlock = memo(function TextBlock({ id, text, nested }: { id: string; te
   const act = 'rounded-md p-1 text-white/45 hover:bg-white/10 hover:text-white';
   return (
     <div className={cls('group/t relative', nested && 'border-l border-krypt-purple/30 pl-4')}>
-      <div data-find="" className="k-read">
+      <div data-find="" className="k-reply k-read">
         <Markdown source={text} />
       </div>
       <div
         className={cls(
-          'absolute -top-3 right-0 flex gap-0.5 rounded-lg border border-white/10 bg-krypt-panel/95 p-0.5 opacity-0 transition group-hover/t:opacity-100 has-[:focus-visible]:opacity-100',
+          'flex gap-0.5',
+          answer ? '-ml-1 mt-1.5' : 'absolute -top-3 right-0 rounded-lg border border-white/10 bg-krypt-panel/95 p-0.5 opacity-0 transition group-hover/t:opacity-100 has-[:focus-visible]:opacity-100',
           reading && 'opacity-100',
         )}
       >
         <button
           onClick={() => {
-            void navigator.clipboard.writeText(text);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
+            void navigator.clipboard.writeText(answer ?? text).then(
+              () => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1400);
+              },
+              () => useApp.getState().toast('warn', 'That could not be copied.'),
+            );
           }}
           title={copied ? 'Copied' : 'Copy'}
           aria-label="Copy this reply"
           className={act}
         >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
         </button>
         {readOn && (
           <button onClick={() => (reading ? speech.stop() : speech.speak(id, text, { voice, rate, piper: piperOn, onError: (m) => useApp.getState().toast('warn', m) }))} title={reading ? 'Stop reading' : 'Read aloud'} aria-label={reading ? 'Stop reading' : 'Read this reply aloud'} className={act}>
@@ -1062,13 +1117,13 @@ const TextBlock = memo(function TextBlock({ id, text, nested }: { id: string; te
   );
 });
 
-const Row = memo(function Row({ item, decide, live }: { item: Item; decide: Decide; live: boolean }) {
+const Row = memo(function Row({ item, decide, live, answer, bigger = false }: { item: Item; decide: Decide; live: boolean; answer?: string; /** Offer a bigger model on its Auto line. */ bigger?: boolean }) {
   switch (item.kind) {
     case 'user':
       if (item.text.startsWith(CHECKS_HEAD)) return <SentBack text={item.text} />;
-      return <UserBubble item={item} />;
+      return <UserBubble item={item} bigger={bigger} />;
     case 'text':
-      return item.text ? <TextBlock id={item.id} text={item.text} nested={!!item.parentToolId} /> : null;
+      return item.text ? <TextBlock id={item.id} text={item.text} nested={!!item.parentToolId} answer={answer} /> : null;
     case 'thinking':
       return <Thinking text={item.text} live={live} />;
     case 'tool':
@@ -1100,12 +1155,17 @@ const Row = memo(function Row({ item, decide, live }: { item: Item; decide: Deci
   }
 });
 
+/** Made once: a thread's outline has hundreds of times in it, and making one takes longer than drawing it. */
+const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+/** It throws on a time that is none, which an old or imported message can have. */
+const clock = (at: number): string => (Number.isFinite(at) ? CLOCK.format(at) : '');
+
 /** findable: Find in thread (Ctrl+F) searches this transcript. The side chat's copy is not. */
 /**
  * The thread's outline: the person's own messages, to jump between in a long thread. The one being read is marked
  * as the transcript scrolls. Inside the transcript's frame (absolute, not fixed), so nothing floats over a glass panel.
  */
-function Outline({ items, root }: { items: Item[]; root: React.RefObject<HTMLDivElement> }) {
+const Outline = memo(function Outline({ items, root }: { items: Item[]; root: React.RefObject<HTMLDivElement> }) {
   const asks = items.filter((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !!(i.text.trim() || i.attachments?.length));
   const [open, setOpen] = useState(false);
   const [here, setHere] = useState<string | null>(null);
@@ -1143,7 +1203,6 @@ function Outline({ items, root }: { items: Item[]; root: React.RefObject<HTMLDiv
   }, [open]);
   if (asks.length < 3) return null;
   const go = (id: string): void => showInThread(root.current, id, 'start');
-  const time = (at: number): string => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return (
     <div ref={box} className="relative">
       <button
@@ -1165,14 +1224,14 @@ function Outline({ items, root }: { items: Item[]; root: React.RefObject<HTMLDiv
               <span className="min-w-0 flex-1">
                 <span className={cls('line-clamp-2 break-words', here === a.id ? 'text-white' : 'text-white/75')}>{tidy(a.text.trim()) || `${a.attachments?.length ?? 0} attached`}</span>
               </span>
-              <span className="shrink-0 font-mono text-[10px] text-white/30">{time(a.at)}</span>
+              <span className="shrink-0 font-mono text-[10px] text-white/30">{clock(a.at)}</span>
             </button>
           ))}
         </div>
       )}
     </div>
   );
-}
+});
 
 type Picture = { url: string; name: string; from: string; itemId: string };
 
@@ -1189,12 +1248,9 @@ function picturesOf(items: Item[]): Picture[] {
 /** Scroll the transcript to an item's row and mark it for a moment. */
 function showInThread(root: HTMLElement | null, id: string, block: ScrollLogicalPosition = 'center'): void {
   const find = (): HTMLElement | null | undefined => root?.querySelector<HTMLElement>(`[data-user-id="${CSS.escape(id)}"], [data-item-id="${CSS.escape(id)}"]`);
-  let n = find();
-  if (!n && root) {
-    // Further back than what is drawn: the transcript draws the rest at once, then it can be found.
-    root.dispatchEvent(new Event('krypt:all'));
-    n = find();
-  }
+  // Further back than what is drawn: the transcript draws what is around it first. It also stops following the end.
+  root?.dispatchEvent(new CustomEvent('krypt:show', { detail: id }));
+  const n = find();
   if (!n) return;
   n.scrollIntoView({ block, behavior: 'smooth' });
   n.classList.add('outline-hit');
@@ -1202,7 +1258,7 @@ function showInThread(root: HTMLElement | null, id: string, block: ScrollLogical
 }
 
 /** The thread's pictures in one place: a grid next to the outline button, and one at a time large. */
-function MediaStrip({ items, root }: { items: Item[]; root: React.RefObject<HTMLDivElement> }) {
+const MediaStrip = memo(function MediaStrip({ items, root }: { items: Item[]; root: React.RefObject<HTMLDivElement> }) {
   const pics = useMemo(() => picturesOf(items), [items]);
   const [open, setOpen] = useState(false);
   const [big, setBig] = useState<number | null>(null);
@@ -1293,7 +1349,7 @@ function MediaStrip({ items, root }: { items: Item[]; root: React.RefObject<HTML
         )}
     </div>
   );
-}
+});
 
 /**
  * Quote what is selected in the transcript: a small button over the selection puts it in the message box as a quote
@@ -1344,27 +1400,108 @@ function QuoteSelection({ root, tid }: { root: React.RefObject<HTMLDivElement>; 
   );
 }
 
-/** How many items of a thread are drawn when it opens, and how many more come at a time. */
-const OPEN_WITH = 250;
+/** Where the reader had scrolled up to in a thread they left: the first item drawn, how far down, and how many items there were. */
+const places = goesAlong<{ from: number; gaps?: readonly Gap[]; top: number; count: number }>('places');
+
+/** How many items of a thread are drawn when it opens. */
+const OPEN_WITH = 80;
+/** How many more come at a time while scrolling up: few, so none of them holds up a frame for long. */
+const MORE = 40;
+/** Past this many, a transcript that follows its end lets go of its oldest rows again: a long run would only ever grow. */
+const DRAWN_MAX = 400;
+/**
+ * Whether a long thread is drawn in pieces. Off for the rest of the session once that failed (`whole` below): a jump and Find then draw
+ * everything at once, as they did before there were gaps. Set to false, that is all there is.
+ */
+let pieces = true;
+/** So many frames in a row without a step forward, or with the reader's place lost: something is wrong. */
+const STUCK = 90;
+const LOST = 2;
+/** A gap this near the view is drawn, from the side the reader is on. */
+const NEAR = 1500;
+
+const NONE: readonly Gap[] = [];
+/** How many items share a block of rows. */
+const BLOCK = 64;
+interface RowsProps {
+  items: Item[];
+  /** The block: from this item up to that one. */
+  at: number;
+  to: number;
+  /** What of it is drawn, and the same to compare (lib/drawn.ts). */
+  drawn: Drawn;
+  cut: string;
+  decide: Decide;
+  live?: string;
+  ends: ReadonlyMap<string, string>;
+  twice: ReadonlySet<string>;
+  autoLine?: string;
+  mark: (to: number, el: HTMLElement | null) => void;
+}
+/** A block is drawn again only when a row in it would be: in a thread of thousands, going over all of them took longer than drawing a few more. */
+const sameRows = (a: RowsProps, b: RowsProps): boolean => {
+  if (a.at !== b.at || a.to !== b.to || a.cut !== b.cut || a.decide !== b.decide || a.mark !== b.mark) return false;
+  if (a.items === b.items && a.live === b.live && a.ends === b.ends && a.twice === b.twice && a.autoLine === b.autoLine) return true;
+  for (let i = a.at; i < a.to; i++) {
+    const it = a.items[i];
+    if (it !== b.items[i]) return false;
+    const { id } = it;
+    if ((id === a.live) !== (id === b.live) || (id === a.autoLine) !== (id === b.autoLine) || a.ends.get(id) !== b.ends.get(id) || a.twice.has(id) !== b.twice.has(id)) return false;
+  }
+  return true;
+};
+const Rows = memo(function Rows({ items, at, to, drawn, decide, live, ends, twice, autoLine, mark }: RowsProps) {
+  const out: JSX.Element[] = [];
+  for (let i = Math.max(at, drawn.from); i < to; i++) {
+    const gap = drawn.gaps.find((g) => i >= g[0] && i < g[1]);
+    const it = items[i];
+    if (gap) {
+      // It stands in the block it starts in.
+      const [a, b] = gap;
+      if (i === a)
+        out.push(
+          <div key={`gap-${b}`} ref={(el) => mark(b, el)} data-gap="" className="mx-auto select-none px-3 py-1.5 text-xs text-krypt-muted">
+            {b - a} more
+          </div>,
+        );
+      i = b - 1;
+    } else if (!twice.has(it.id)) out.push(<Row key={it.id} item={it} decide={decide} live={it.id === live} answer={ends.get(it.id)} bigger={it.id === autoLine} />);
+  }
+  return <>{out}</>;
+}, sameRows);
 
 export function Transcript({ items, running, decide, actions, findable = false, quoteTo, outline = false }: { items: Item[]; running: boolean; decide: Decide; actions: ThreadActions; findable?: boolean; /** The thread whose message box a quoted selection goes to. */ quoteTo?: string; /** The list of the person's messages, top left. */ outline?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  useRowsIn(rows);
   const finding = useApp((s) => findable && s.find > 0);
   const onPlan = usePlanCost('claude');
   const nowOn = useApp((s) => (quoteTo ? s.threads.find((t) => t.id === quoteTo)?.provider ?? 'claude' : 'none'));
   const planCost = useCallback((provider?: string) => onPlan && (provider ?? nowOn) === 'claude', [onPlan, nowOn]);
-  const stick = useRef(true);
+  // Back on a thread, or back from Settings: where the reader was, unless something new was written since.
+  const [place] = useState(() => {
+    const p = quoteTo ? places.get(quoteTo) : undefined;
+    return p && !running && p.count === items.length ? p : undefined;
+  });
+  const stick = useRef(!place);
   const moved = useRef(false);
+  /** On the way to a row that was asked for: its end, to call when it is there. */
+  const jump = useRef<((next?: boolean) => void) | null>(null);
+  /** The reader's own wheel or button is on until then: setting the scroll place would stop it, so nothing is drawn above. */
+  const still = useRef(0);
 
   // A long thread opens on its end: drawing six thousand items at once froze the window for three seconds. Earlier ones
-  // come as the reader scrolls up, and all of them when something looks for one (find, the outline, the pictures).
-  const [drawn, setDrawn] = useState(OPEN_WITH);
-  const from = finding ? 0 : Math.max(0, items.length - drawn);
-  // Find draws everything, and it stays drawn: closing it must not take the message it found off the page.
-  useEffect(() => {
-    if (finding) setDrawn((d) => Math.max(d, 1e9));
-  }, [finding]);
-  const kept = useRef<{ top: number; height: number } | null>(null);
+  // come as the reader scrolls up. A jump (the outline, the pictures) draws what is around its target and Find wants all of
+  // them: what is still missing then is a gap, drawn a few rows a frame.
+  const [drawn, setDrawn] = useState(place ? items.length - place.from : OPEN_WITH);
+  const [missing, setMissing] = useState<readonly Gap[]>(place?.gaps ?? []);
+  let from = Math.max(0, items.length - drawn);
+  let gaps = pieces ? within(missing, items.length) : NONE;
+  /** How many it takes to fill the view. Never fewer than that again: rows with nothing in them would be let go and drawn without end. */
+  const least = useRef(OPEN_WITH);
+  const kept = useRef<{ top: number; height: number; row?: Element | null; y?: number } | null>(null);
+  /** The part of a pixel a scroll place could not take: over a hundred small steps they add up. */
+  const rest = useRef(0);
   const more = (n: number): void => {
     const el = scroller.current;
     if (!el || kept.current) return;
@@ -1375,34 +1512,91 @@ export function Transcript({ items, running, decide, actions, findable = false, 
   const count = useRef(items.length);
   if (items.length > count.current) {
     const grown = items.length - count.current;
+    // What the person sends is shown to them, wherever they were reading.
+    if (items.slice(-grown).some((i) => i.kind === 'user' && !i.machine)) stick.current = true;
     count.current = items.length;
     // A thread whose items arrive after it opened is still an opening, not news.
     if (items.length - grown > 0) setDrawn((d) => d + grown);
-  } else count.current = items.length;
-  const moreRef = useRef({ more, from });
-  moreRef.current = { more, from };
-  useEffect(() => {
+  } else {
+    count.current = items.length;
+    // Not while items come in: `from` is a step behind then, and this is drawn again at once.
+    if (!sound({ from, gaps }, items.length)) {
+      // It cannot be: everything, then.
+      pieces = false;
+      console.error(`[transcript] drawn whole from now on: ${JSON.stringify({ from, gaps, items: items.length })}`);
+      from = 0;
+      gaps = NONE;
+    }
+  }
+  const moreRef = useRef({ more, from, gaps, items });
+  moreRef.current = { more, from, gaps, items };
+  /** Where the gaps are on the page, by where each ends. */
+  const marks = useRef(new Map<number, HTMLElement>());
+  const mark = useCallback((to: number, el: HTMLElement | null): void => void (el ? marks.current.set(to, el) : marks.current.delete(to)), []);
+  const missingAt = useCallback((): HTMLElement[] => moreRef.current.gaps.flatMap((g) => marks.current.get(g[1]) ?? []), []);
+  /** above: the new rows come in over what the reader is on, who stays on the same words. */
+  const put = (d: Drawn, above: boolean): void => {
     const el = scroller.current;
-    if (!el) return;
-    const near = (): void => {
-      if (moreRef.current.from > 0 && el.scrollTop < 1500 && !stick.current) moreRef.current.more(OPEN_WITH);
-    };
-    const all = (): void => flushSync(() => moreRef.current.more(1e9));
-    el.addEventListener('scroll', near, { passive: true });
-    el.addEventListener('krypt:all', all);
+    if (el && above) kept.current = { top: el.scrollTop, height: el.scrollHeight };
+    setDrawn(count.current - d.from);
+    setMissing(d.gaps);
+  };
+  /** The way back: drawing in pieces failed, so everything that is asked for is drawn at once, now and from here on. */
+  const whole = useRef((_why: unknown): void => {});
+  whole.current = (why) => {
+    if (pieces) console.error(`[transcript] drawn whole from now on: ${why instanceof Error ? (why.stack ?? why.message) : String(why)}`);
+    pieces = false;
+    const el = scroller.current;
+    const top = el?.getBoundingClientRect().top ?? 0;
+    // What the reader is on stays where it is.
+    const row = el && [...(rows.current?.children ?? [])].find((c) => !c.hasAttribute('data-gap') && c.getBoundingClientRect().bottom > top);
+    kept.current = el ? { top: el.scrollTop, height: el.scrollHeight, row, y: row?.getBoundingClientRect().top } : null;
+    rest.current = 0;
+    flushSync(() => {
+      if (finding) setDrawn(1e9);
+      setMissing(NONE);
+    });
+    kept.current = null;
+  };
+  // Find looks through everything, and it stays drawn: closing it must not take the message it found off the page.
+  useLayoutEffect(() => {
+    const d = moreRef.current;
+    if (finding && (d.from > 0 || (!pieces && d.gaps.length))) put(pieces ? all(d) : { from: 0, gaps: NONE }, true);
+  }, [finding]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (place && el) el.scrollTop = place.top;
+    // Used up: an old place must not go along when the window is unloaded (lib/rest.ts has the one on screen).
+    if (quoteTo) places.delete(quoteTo);
     return () => {
-      el.removeEventListener('scroll', near);
-      el.removeEventListener('krypt:all', all);
+      if (!quoteTo || !el) return;
+      if (stick.current) places.delete(quoteTo);
+      else places.set(quoteTo, { from: moreRef.current.from, gaps: moreRef.current.gaps, top: el.scrollTop, count: count.current });
     };
-  }, []);
+  }, [place, quoteTo]);
   useLayoutEffect(() => {
     const el = scroller.current;
     const k = kept.current;
     if (!el || !k) return;
     kept.current = null;
     // The reader stays on the same words: what came in above pushed them down by this much.
-    if (!stick.current) el.scrollTop = k.top + (el.scrollHeight - k.height);
-  }, [drawn]);
+    if (stick.current) return;
+    if (!k.row || k.y === undefined) return void (el.scrollTop = k.top + (el.scrollHeight - k.height));
+    const to = el.scrollTop + k.row.getBoundingClientRect().top - k.y + rest.current;
+    el.scrollTop = to;
+    rest.current = Math.abs(to - el.scrollTop) < 1 ? to - el.scrollTop : 0;
+  }, [drawn, missing]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const now = items.length - from;
+    if (gaps !== missing) setMissing(gaps);
+    // One-line steps can leave a tall window with no room to scroll up in, and scrolling is what brings the earlier ones.
+    if (el?.clientHeight && from > 0 && el.scrollHeight < el.clientHeight + 600) setDrawn((least.current = now + OPEN_WITH));
+    else if (stick.current && !finding && now > least.current + DRAWN_MAX - OPEN_WITH && document.getSelection()?.type !== 'Range') {
+      setDrawn(least.current);
+      setMissing([]);
+    }
+  }, [items.length, drawn, missing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow the stream while the reader is at the bottom; stop following once they scroll up.
   useEffect(() => {
@@ -1411,16 +1605,148 @@ export function Transcript({ items, running, decide, actions, findable = false, 
     const onScroll = (): void => {
       // The app's own move to a question is not the reader scrolling up.
       if (moved.current) return void (moved.current = false);
+      if (jump.current) return;
       stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     };
+    // A diagram drawn after its words: still at the end, unless a question has the screen.
+    const grew = (): void => void (stick.current && !el.querySelector('[data-ask="pending"]') && (el.scrollTop = el.scrollHeight));
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    el.addEventListener('krypt:grew', grew);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('krypt:grew', grew);
+    };
   }, []);
+  // After the one above: a single jump to the top has left the end by the time this looks.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const near = (): void => {
+      if (!jump.current && moreRef.current.from > 0 && el.scrollTop < 1500 && !stick.current) moreRef.current.more(MORE);
+    };
+    const show = (e: Event): void => {
+      const d = moreRef.current;
+      const i = d.items.findIndex((x) => x.id === (e as CustomEvent<string>).detail);
+      if (i < 0) return;
+      // Something further up is looked for: the end is not followed for now.
+      stick.current = false;
+      jump.current?.(true);
+      try {
+        const next = pieces ? around(d, i) : i < d.from ? { from: 0, gaps: NONE } : d;
+        if (next !== d) {
+          const gap = missingAt()[d.gaps.findIndex((g) => i >= g[0] && i < g[1])];
+          const above = i < d.from || (!!gap && gap.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+          flushSync(() => put(next, above));
+        }
+      } catch (e) {
+        whole.current(e);
+        if (moreRef.current.from > i) flushSync(() => put({ from: 0, gaps: NONE }, true));
+      }
+      // On its way until the scrolling ends. The first frame may still tell of the scroll place set just now.
+      const landed = (next?: unknown): void => {
+        clearTimeout(late);
+        el.removeEventListener('scrollend', landed);
+        jump.current = null;
+        if (next === true) return;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        near();
+      };
+      const late = setTimeout(landed, 1500);
+      jump.current = landed;
+      requestAnimationFrame(() => requestAnimationFrame(() => jump.current === landed && el.addEventListener('scrollend', landed)));
+    };
+    const moving = (): void => void (still.current = performance.now() + 150);
+    const down = (): void => void (still.current = performance.now() + 10_000);
+    const up = (): void => void (still.current > performance.now() && moving());
+    el.addEventListener('scroll', near, { passive: true });
+    el.addEventListener('krypt:show', show);
+    el.addEventListener('wheel', moving, { passive: true });
+    el.addEventListener('keydown', moving);
+    el.addEventListener('pointerdown', down);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      el.removeEventListener('scroll', near);
+      el.removeEventListener('krypt:show', show);
+      el.removeEventListener('wheel', moving);
+      el.removeEventListener('keydown', moving);
+      el.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, []);
+  // The gaps, a few rows a frame: all of them for Find, else those the reader comes near or selects across. From the start, where
+  // Find's first match is; from the end when the reader is just below. Rows go in beside the gap, so what is drawn far above
+  // stays where it is.
+  const filling = gaps.length > 0;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!filling || !el) return;
+    const total = moreRef.current.gaps.reduce((sum, g) => sum + g[1] - g[0], 0);
+    let n = 12;
+    let frame = 0;
+    let done = 0;
+    let stuck = 0;
+    let lost = 0;
+    const step = (): void => {
+      frame = 0;
+      try {
+        draw();
+      } catch (e) {
+        whole.current(e);
+      }
+    };
+    const draw = (): void => {
+      const t0 = performance.now();
+      const d = moreRef.current;
+      const at = missingAt().map((mark) => ({ mark, row: mark.nextElementSibling, r: mark.getBoundingClientRect() }));
+      // On the way to a row, or something else is being drawn: a moment later.
+      if (jump.current || kept.current || at.length !== d.gaps.length) {
+        if (jump.current) stuck = 0;
+        else if (++stuck > STUCK) return whole.current(`no step in ${STUCK} frames, ${at.length} of ${d.gaps.length} gaps on the page`);
+        return go();
+      }
+      const view = el.getBoundingClientRect();
+      const sel = document.getSelection();
+      const picked = sel?.type === 'Range' ? sel.getRangeAt(0) : null;
+      let k = at.findIndex(({ r }) => r.bottom > view.top - NEAR && r.top < view.bottom + NEAR);
+      const near = k >= 0;
+      if (!near) k = finding ? 0 : at.findIndex(({ mark }) => picked?.intersectsNode(mark));
+      if (!at[k]) return;
+      go();
+      const { row, r } = at[k];
+      // On screen: whatever is below it stays when it stands in the upper half, whatever is above it when in the lower.
+      const above = r.bottom <= view.top + view.height / 2;
+      if (above && !near && t0 < still.current) return;
+      const rest = done ? t0 - done : 0;
+      const y = row?.getBoundingClientRect().top ?? 0;
+      if (above) kept.current = { top: el.scrollTop, height: el.scrollHeight, row, y: row ? y : undefined };
+      flushSync(() => setMissing(fill(d.gaps, k, n, above && near)));
+      // Read, so that laying it out counts.
+      void el.scrollHeight;
+      if (above && row && !stick.current) lost = Math.abs(row.getBoundingClientRect().top - y) > 3 ? lost + 1 : 0;
+      stuck = moreRef.current.gaps === d.gaps ? stuck + 1 : 0;
+      if (lost > LOST || stuck > STUCK) return whole.current(lost > LOST ? 'the reading place does not hold' : 'a gap does not fill');
+      done = performance.now();
+      n = pace(n, done - t0, rest, finding ? total : 0);
+    };
+    const go = (): void => void (frame ||= requestAnimationFrame(step));
+    go();
+    el.addEventListener('scroll', go, { passive: true });
+    document.addEventListener('selectionchange', go);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener('scroll', go);
+      document.removeEventListener('selectionchange', go);
+    };
+  }, [filling, finding, missingAt]);
+  const asking = useMemo(() => items.some((i) => i.kind === 'approval' && i.status === 'pending'), [items]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !stick.current) return;
     // Several steps can be asked at once: the ones after the first would push its Yes and No off the top.
-    const ask = el.querySelector('[data-ask="pending"]');
+    // Looked for on the page only when there is one: that goes over all of a long thread.
+    const ask = asking && el.querySelector('[data-ask="pending"]');
     const end = el.scrollHeight - el.clientHeight;
     const to = ask ? Math.min(end, Math.max(0, Math.round(el.scrollTop + ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 56))) : end;
     if (Math.abs(to - el.scrollTop) < 1) return;
@@ -1447,6 +1773,21 @@ export function Transcript({ items, running, decide, actions, findable = false, 
   const lastItem = items[items.length - 1];
   const quiet = running ? quietBefore(items) : null;
   const twice = useMemo(() => saidTwice(items), [items]);
+  const ends = useMemo(() => answers(items, running, twice), [items, running, twice]);
+  // Not mid-turn: there is nothing to judge yet. A model picked by hand clears the route.
+  const canGoUp = useApp((s) => {
+    const m = quoteTo ? s.views[quoteTo]?.meta : undefined;
+    return !running && !!m?.route && m.auto !== false && !!s.settings.routing?.enabled && m.route.tier !== TIERS[TIERS.length - 1];
+  });
+  const autoLine = useMemo(() => (canGoUp ? items.reduce<string | undefined>((id, i) => (i.kind === 'user' && i.routed ? i.id : id), undefined) : undefined), [canGoUp, items]);
+
+  const live = running && lastItem && lastItem.id === lastThinking ? lastThinking : undefined;
+  const shown: JSX.Element[] = [];
+  for (let at = 0; at < items.length; at += BLOCK) {
+    const to = Math.min(at + BLOCK, items.length);
+    const now = cut({ from, gaps }, at, to);
+    if (now) shown.push(<Rows key={at} items={items} at={at} to={to} drawn={{ from, gaps }} cut={now} decide={decide} live={live} ends={ends} twice={twice} autoLine={autoLine} mark={mark} />);
+  }
 
   return (
     <ThreadId.Provider value={quoteTo ?? ''}>
@@ -1454,7 +1795,7 @@ export function Transcript({ items, running, decide, actions, findable = false, 
      <PlanCost.Provider value={planCost}>
     {/* The find bar sits over the transcript, outside what scrolls. */}
     <div className="relative flex min-h-0 flex-1 flex-col">
-    {finding && <FindBar root={scroller} />}
+    {finding && <FindBar root={scroller} missing={missingAt} drawing={filling} />}
     {quoteTo && <QuoteSelection root={scroller} tid={quoteTo} />}
     {outline && (
       <div className="no-drag absolute left-4 top-3 z-20 flex items-start gap-1.5 [&>div>button]:bg-krypt-void/85 [&>div>button]:backdrop-blur-md">
@@ -1464,15 +1805,13 @@ export function Transcript({ items, running, decide, actions, findable = false, 
     )}
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
       {/* With the outline and media buttons floating top left, the first message starts below them. */}
-      <div className={cls('mx-auto flex max-w-[var(--k-read)] flex-col gap-4 px-8 pb-10', outline ? 'pt-12' : 'pt-6')}>
+      <div ref={rows} className={cls('mx-auto flex max-w-[var(--k-read)] flex-col gap-4 px-8 pb-10', outline ? 'pt-12' : 'pt-6')}>
         {from > 0 && (
           <button onClick={() => more(OPEN_WITH)} className="mx-auto rounded-lg px-3 py-1.5 text-xs text-krypt-muted hover:bg-white/5 hover:text-white">
             {from} earlier
           </button>
         )}
-        {(from ? items.slice(from) : items).map((it) =>
-          twice.has(it.id) ? null : <Row key={it.id} item={it} decide={decide} live={running && it.id === lastThinking && it === lastItem} />,
-        )}
+        {shown}
         {!running && quoteTo && lastItem && <SeePage tid={quoteTo} items={items} onShow={() => void (stick.current && scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight))} />}
         {!running && quoteTo && lastItem && <CutOffLine tid={quoteTo} />}
         {quiet !== null && <Working since={items} after={quiet} tid={quoteTo} />}

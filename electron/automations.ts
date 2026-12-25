@@ -6,6 +6,9 @@ import { after, flowOf, LIMITS, MAX_MOVES, MAX_NODES, METHODS, NODE_NAMES, PORTS
 import * as flowsteps from './flowsteps';
 import * as bus from './bus';
 import { cronNext } from '../shared/cron';
+import { outWords, whyOf } from '../shared/out';
+import { outage } from '../shared/outage';
+import { whenAt } from '../shared/turnend';
 import * as activity from './activity';
 import * as breaker from './breaker';
 import * as guard from './guard';
@@ -26,6 +29,7 @@ const open = (r: AutomationRun): boolean => r.status === 'running' || r.status =
 /** The newest rows, and every run still open however old: "one run at a time" and setRun read it from here, so it is never trimmed away. */
 const keepRuns = (runs: AutomationRun[]): AutomationRun[] => [...runs.slice(0, KEEP_RUNS), ...runs.slice(KEEP_RUNS).filter(open)];
 const NOT_DONE = 'The last run had not finished.';
+const LATER = 'This one runs';
 /** Already the newest row: a skip is said once, or the ticks behind a waiting run would fill the list. */
 const saidLast = (a: Automation, note: string): boolean => a.runs[0]?.status === 'skipped' && a.runs[0].note === note;
 const MAX_EVENT = 64 * 1024;
@@ -193,6 +197,8 @@ export function init(d: Deps): void {
   for (const a of store.automations()) {
     // Runs can't survive a restart.
     for (const r of a.runs) if (r.status === 'running' || r.status === 'waiting') Object.assign(r, { status: 'failed', note: 'The app closed during this run.' });
+    // A held run whose time passed while the app was closed is a missed run: only one that catches up still gets it, and only that day.
+    if (a.owedAt && tooLate(a, a.owedAt, now)) a.owedAt = undefined;
     if (!a.enabled) continue;
     const missed = (a.schedule.kind === 'daily' || a.schedule.kind === 'cron' || a.schedule.kind === 'once') && a.nextRun && a.nextRun < now;
     // A one-time run whose moment passed while the app was closed: it runs late or not at all, and is done either way.
@@ -254,15 +260,16 @@ export function nextAfter(s: Schedule, from: number, lastRun?: number): number |
 export const nextAtLaunch = (a: Pick<Automation, 'schedule' | 'nextRun' | 'lastRun'>, now: number): number | undefined =>
   a.schedule.kind === 'interval' && a.nextRun ? Math.min(Math.max(a.nextRun, now + 60_000), nextAfter(a.schedule, now)!) : nextAfter(a.schedule, now, a.lastRun);
 
-/** Set the next run. A one-time automation whose moment has passed is done: it turns itself off. */
 /** Why nothing starts by itself for this automation right now, and until when. */
 function holdOf(a: Automation): { why: string; until: number } | null {
-  const out = !a.auto ? breaker.blocked(a.provider, a.model) : null;
-  if (out) return { why: `${store.provider(a.provider)?.name ?? a.provider} is out (${out.why}). Runs wait until about ${breaker.until(out)}.`, until: out.until };
-  // On Auto with every model it picks from out or resting, and its fallback out too: nothing could answer the run.
-  if (a.auto && store.provider(a.provider)?.kind !== 'acp' && !route.anyUsable(a.provider)) {
+  // Auto on an agent picks among that agent's own models: only its whole account being out holds the run.
+  const agent = isAgent(a.provider);
+  const out = !a.auto || agent ? breaker.blocked(a.provider, a.auto ? '' : a.model) : null;
+  if (out) return { why: `${store.provider(a.provider)?.name ?? a.provider} is out (${outWords(out)}). Runs wait until about ${whenAt(out.until)}.`, until: out.until };
+  // On Auto with every model it picks from out, and its fallback out too: nothing could answer the run.
+  if (a.auto && !agent && !route.anyUsable(a.provider)) {
     const back = breaker.blocked(a.provider, a.model);
-    if (back) return { why: `Every model Auto picks from is out, and so is ${store.provider(a.provider)?.name ?? a.provider}. Runs wait until about ${breaker.until(back)}.`, until: back.until };
+    if (back) return { why: `Every model Auto picks from is out, and so is ${store.provider(a.provider)?.name ?? a.provider}. Runs wait until about ${whenAt(back.until)}.`, until: back.until };
   }
   return deps.barred?.(a) ?? deps.capped?.() ?? null;
 }
@@ -272,6 +279,11 @@ export const holding = (aid: string): string | null => {
   return (a && holdOf(a)?.why) || null;
 };
 
+const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString();
+/** A held run's time went by unseen (the app was closed, the computer slept): run late only if it catches up, never on another day. */
+const tooLate = (a: Automation, at: number, now: number): boolean => at < now && (!sameDay(at, now) || (!a.catchUp && now - at > 2 * TICK_MS));
+
+/** Set the next run. A one-time automation whose moment has passed is done: it turns itself off. */
 function advance(x: Automation, now: number, last?: number): void {
   if (x.schedule.kind === 'once' && x.schedule.at <= now && x.enabled) {
     x.enabled = false;
@@ -289,17 +301,27 @@ function arm(): void {
   if (!timer) return;
   const now = Date.now();
   let soonest = Infinity;
-  for (const a of store.automations()) if (a.enabled && a.nextRun && a.nextRun > now && !inFlight.has(a.id)) soonest = Math.min(soonest, a.nextRun);
+  for (const a of store.automations()) if (a.enabled && !inFlight.has(a.id)) for (const at of [a.nextRun, a.owedAt]) if (at && at > now) soonest = Math.min(soonest, at);
   if (soonest - now < TICK_MS) due = setTimeout(tick, soonest - now + 20);
 }
 
 function tick(): void {
   const now = Date.now();
   for (const a of store.automations()) {
-    if (!a.enabled || !a.nextRun || a.nextRun > now || inFlight.has(a.id)) continue;
+    if (!a.enabled || inFlight.has(a.id)) continue;
+    if (!a.nextRun || a.nextRun > now) {
+      // Its own time is still to come: a run held back earlier today may be due.
+      if (!a.owedAt || a.owedAt > now) continue;
+      if (tooLate(a, a.owedAt, now)) update(a.id, (x) => (x.owedAt = undefined));
+      else void run(a.id, 'schedule');
+      continue;
+    }
     // The computer slept past a daily run: run it late only if it catches up.
     if ((a.schedule.kind === 'daily' || a.schedule.kind === 'cron') && !a.catchUp && now - a.nextRun > 2 * TICK_MS) {
-      update(a.id, (x) => (x.nextRun = nextAfter(x.schedule, now, x.lastRun)));
+      update(a.id, (x) => {
+        x.nextRun = nextAfter(x.schedule, now, x.lastRun);
+        x.owedAt = undefined;
+      });
       continue;
     }
     void run(a.id, 'schedule');
@@ -370,13 +392,17 @@ async function start(aid: string, trigger: AutomationRun['trigger'], event?: str
   const rid = store.id();
   // Started by the person: Run now, or a test run.
   const byHand = trigger === 'manual' || trigger === 'test';
+  // Its own time (the next slot takes a held run's place), or the person ran it: nothing is owed any more. Held again, it is noted anew below.
+  const owes = !!a.owedAt;
+  const onTime = trigger === 'schedule' || trigger === 'missed';
+  if (owes && (onTime || (trigger === 'manual' && !unattended))) update(aid, (x) => (x.owedAt = undefined));
   // No row: the same skip was said last time, and only the times move.
   const record = (r: AutomationRun | null): void => {
     update(aid, (x) => {
       if (r) x.runs = keepRuns([r, ...x.runs]);
       if (!byHand && trigger !== 'url') x.lastRun = now;
       // Its own time came (it ran, or was skipped for another reason): the hold's move is over.
-      if (trigger === 'schedule' || trigger === 'missed') x.heldFrom = undefined;
+      if (onTime) x.heldFrom = undefined;
       advance(x, now, x.lastRun);
     });
   };
@@ -411,15 +437,29 @@ async function start(aid: string, trigger: AutomationRun['trigger'], event?: str
   // or the person's spending ceiling is reached. A run they start by hand still goes.
   const hold = byHand && !unattended ? null : holdOf(a);
   if (hold) {
-    if (a.schedule.kind === 'once' && (trigger === 'schedule' || trigger === 'missed')) {
+    const at = Math.max(hold.until, now) + 5000;
+    if (a.schedule.kind === 'once' && onTime) {
       // A one-time run is not lost: it moves to when the hold lifts. (A URL or event trigger on the same automation leaves its time alone.)
-      const at = Math.max(hold.until, now) + 5000;
       const from = a.heldFrom ?? a.schedule.at;
       update(aid, (x) => {
         x.heldFrom = from;
         x.schedule = { kind: 'once', at };
         x.runs = keepRuns([{ id: rid, at: now, trigger, status: 'skipped' as const, note: `${hold.why} It runs ${new Date(at).toLocaleString()} instead.` }, ...x.runs]);
         x.nextRun = at;
+      });
+      arm();
+      return { error: hold.why };
+    }
+    // A daily or weekly run would be lost until its next day: it runs later the same day instead, once, unless its next time comes first.
+    const next = (a.schedule.kind === 'daily' || a.schedule.kind === 'cron') && onTime && sameDay(at, now) ? nextAfter(a.schedule, now, a.lastRun) ?? Infinity : 0;
+    if (next > at) {
+      const note = `${hold.why} ${LATER} ${whenAt(at)}.`;
+      update(aid, (x) => {
+        // Held again when its later time came: the same row says the new one.
+        if (owes && x.runs[0]?.note?.includes(LATER)) Object.assign(x.runs[0], { at: now, note });
+        else x.runs = keepRuns([{ id: rid, at: now, trigger, status: 'skipped' as const, note }, ...x.runs]);
+        x.owedAt = at;
+        advance(x, now, x.lastRun);
       });
       arm();
       return { error: hold.why };
@@ -613,6 +653,22 @@ function finish(tid: string, status: AutomationRun['status'], note?: string, cou
   }
 }
 
+const RAN_OUT = 'Its model ran out. That does not count as a failure.';
+/**
+ * The turn that just failed met its service's limit: the automation did nothing wrong, and five of these must not turn it
+ * off. No credit with the breaker off is a failure like any other: it does not come back by itself, and nothing holds the runs.
+ */
+function ranOut(tid: string): boolean {
+  const it = [...store.items(tid)].reverse().find((i) => i.kind === 'result' || i.kind === 'user');
+  const error = it?.kind === 'result' && !it.ok ? it.error ?? '' : '';
+  return outage(error) === 'limit' && !(store.settings().breaker === false && whyOf(error) === 'credit');
+}
+/** This thread's run ran out, and so did the one before it: said once, not after every run. */
+export function outAgain(tid: string): boolean {
+  const a = store.automations().find((x) => x.runs[0]?.threadId === tid && x.runs[0].note === RAN_OUT);
+  return !!a && a.runs.slice(1).find((r) => r.status !== 'skipped')?.note === RAN_OUT;
+}
+
 /** From the runtimes: a thread finished a turn, failed, or waits on the person. */
 export function onThread(tid: string, why: 'done' | 'needs' | 'failed'): void {
   const side = pathThreads.get(tid);
@@ -639,6 +695,7 @@ export function onThread(tid: string, why: 'done' | 'needs' | 'failed'): void {
   }
   if (why === 'done' && a?.goal && !l.probe) return void checkGoal(tid, a, l);
   if (why === 'done' && a && flowOf(a) && !l.probe) return finish(tid, 'done', flowDoneNote(l));
+  if (why === 'failed' && ranOut(tid)) return finish(tid, 'failed', RAN_OUT, false);
   finish(tid, why === 'done' ? 'done' : why === 'failed' ? 'failed' : 'waiting');
 }
 
@@ -760,7 +817,7 @@ function rested(p: Path): void {
 function pathTurn(l: Live, p: Path, why: 'done' | 'needs' | 'failed'): void {
   if (live.get(l.tid) !== l) return;
   if (p.id !== 'main') {
-    if (why === 'failed') return finish(l.tid, 'failed', `Parallel ${pathName(p)} failed.`);
+    if (why === 'failed') return p.tid && ranOut(p.tid) ? finish(l.tid, 'failed', RAN_OUT, false) : finish(l.tid, 'failed', `Parallel ${pathName(p)} failed.`);
     if (why === 'needs') return void setRun(l.aid, l.rid, { status: 'waiting', note: `Parallel ${pathName(p)} waits for you in its thread.` });
     // Its teammates still owe it an answer: their answers wake it again, and that turn's end moves the path.
     if (why === 'done' && p.tid && team?.busy(p.tid)) return;
@@ -1290,6 +1347,7 @@ export function save(a: Automation, byPerson = false): Automation[] {
     next.schedule = prev.schedule;
     next.heldFrom = prev.heldFrom;
   } else next.heldFrom = undefined;
+  next.owedAt = next.enabled && prev?.enabled && JSON.stringify(next.schedule) === JSON.stringify(prev.schedule) ? prev.owedAt : undefined;
   next.nextRun = next.enabled ? nextAfter(next.schedule, Date.now(), next.lastRun) : undefined;
   if (i >= 0) list[i] = next;
   else list.push(next);

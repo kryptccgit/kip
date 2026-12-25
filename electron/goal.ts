@@ -1,7 +1,7 @@
 // A goal on an ordinary thread: the agent keeps taking turns until the goal is met, a check command
 // passes, or its turns run out. Automations have their own goals (automations.ts); this is the same
 // idea for a thread the person is in. Set only from the window: a check command is a command.
-import { KIP, type ThreadGoal, type ThreadMeta } from '../shared/types';
+import { KIP, type ThreadGoal, type ThreadMeta, type TurnEnd } from '../shared/types';
 import { fence, runCheck, saidGoal } from './automations';
 import * as bus from './bus';
 import * as git from './git';
@@ -20,13 +20,16 @@ interface Deps {
   inRun(tid: string): boolean;
   /** The person's spending ceiling is reached: why, in words. */
   capped?(): string | null;
+  /** Teammates still owe the thread an answer. */
+  busy?(tid: string): boolean;
 }
 
 let deps: Deps;
 export function init(d: Deps): void {
   deps = d;
   // A goal that was going when the app closed does not start again by itself days later, on whatever turn comes next.
-  for (const t of store.threads()) if (t.goal?.status === 'on') store.updateThread(t.id, { goal: { ...t.goal, status: 'paused', note: 'The app was closed while this goal was going.' } });
+  // One on hold for a limit stays on: its thread still waits, and carries on at the reset as it said it would.
+  for (const t of store.threads()) if (t.goal?.status === 'on' && !(t.goal.out && t.wait && !t.wait.moved)) store.updateThread(t.id, { goal: { ...unheld(t.goal), status: 'paused', note: 'The app was closed while this goal was going.' } });
 }
 
 /** The goal's own messages start with one of these: a turn counts toward the goal only when it answers one. */
@@ -78,6 +81,9 @@ export function shutdown(): void {
 
 export const MAX_TURNS = 20;
 
+/** The goal without its hold for a limit or for its team. */
+const unheld = ({ out: _out, team: _team, ...g }: ThreadGoal): ThreadGoal => g;
+
 function save(tid: string, goal: ThreadGoal | undefined): ThreadMeta | undefined {
   const m = store.updateThread(tid, { goal });
   if (m) bus.meta(m);
@@ -124,14 +130,14 @@ export async function set(tid: string, g: { text: string; check?: string; attemp
 export function pause(tid: string, why = 'Paused.'): void {
   const g = store.thread(tid)?.goal;
   stopCheck(tid);
-  if (g?.status === 'on') save(tid, { ...g, status: 'paused', note: why });
+  if (g?.status === 'on') save(tid, { ...unheld(g), status: 'paused', note: why });
 }
 
-/** Carry on with a paused goal, or one that ran out of turns (it gets its turns again). */
+/** Carry on with a paused goal, one that waited for a limit, or one that ran out of turns (it gets its turns again). */
 export async function resume(tid: string): Promise<string | null> {
   const g = store.thread(tid)?.goal;
-  if (!g || g.status === 'on' || g.status === 'met') return null;
-  const goal: ThreadGoal = { ...g, status: 'on', note: undefined, tries: g.status === 'gaveUp' ? 1 : g.tries, at: Date.now(), stall: undefined };
+  if (!g || (g.status === 'on' && !g.out) || g.status === 'met') return null;
+  const goal: ThreadGoal = { ...unheld(g), status: 'on', note: undefined, tries: g.status === 'gaveUp' ? 1 : g.tries, at: Date.now(), stall: undefined };
   stopCheck(tid);
   save(tid, goal);
   try {
@@ -143,26 +149,42 @@ export async function resume(tid: string): Promise<string | null> {
   return null;
 }
 
+/** Its thread goes on after all (the person picked another model during a wait, which paused the goal): the turn that begins now is the same try. */
+export function takeUp(tid: string): void {
+  const g = store.thread(tid)?.goal;
+  if (g?.status === 'paused') save(tid, { ...g, status: 'on', out: true, note: undefined });
+}
+
 export function clear(tid: string): void {
   stopCheck(tid);
   if (store.thread(tid)?.goal) save(tid, undefined);
 }
 
-/** A turn ended (main's onAttention). Check the goal, and send the next turn when it isn't met. */
-export async function onTurn(tid: string, ok: boolean): Promise<void> {
-  const g = store.thread(tid)?.goal;
-  if (!g || g.status !== 'on') return;
-  if (!ok) {
+/** A turn ended (main's onAttention), or its wait for a limit was called off. Check the goal, and send the next turn when it isn't met. */
+export async function onTurn(tid: string, end: TurnEnd, reason?: string): Promise<void> {
+  const was = store.thread(tid)?.goal;
+  if (!was || was.status !== 'on') return;
+  const g = unheld(was);
+  if (end === 'failed') {
     stopCheck(tid);
-    return void save(tid, { ...g, status: 'paused', note: 'The last turn ended with an error.' });
+    return void save(tid, { ...g, status: 'paused', note: reason ?? 'The last turn ended with an error.' });
   }
   // Another message's turn (the person's own, PR Watch, a teammate's answer): not one of the goal's tries.
-  // The goal's own message is still in the queue behind it.
-  if (!goalTurn(tid)) return;
+  // The goal's own message is still in the queue behind it. Not so for a goal on hold: nothing of its own is on the
+  // way, so the turn that ends the hold (a teammate's answer, the person's message during a wait) is where it goes on.
+  const held = !!was.out || !!was.team;
+  if (!held && !goalTurn(tid)) return;
+  if (end === 'waiting') {
+    stopCheck(tid);
+    return void save(tid, { ...g, out: true, note: 'Out of quota. It carries on when the limit resets.' });
+  }
   // An empty reply the guard is about to ask for again: the retried turn's answer is the one that counts.
   if (guard.willRetry(tid)) return;
   // A check is still running from the turn before: its answer decides.
   if (checking.has(tid)) return;
+  // The work is with its teammates: their answers wake it, and the turn after the last one is the one to check.
+  if (deps.busy?.(tid)) return void save(tid, { ...g, team: true, note: 'Waiting for its teammates.' });
+  if (held) save(tid, g);
   const turn = journal.turnOf(tid);
   let met: boolean;
   let why: string;
