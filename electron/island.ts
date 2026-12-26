@@ -56,7 +56,16 @@ export function show(): void {
   watchCursor('island', watch);
   // The shortcut may still be the one that brings a hidden island back: it opens the island from now on.
   globalShortcut.unregister(SHORTCUT);
-  if (!globalShortcut.register(SHORTCUT, summon)) deps.log('warn', `island: ${SHORTCUT} is taken by another app`);
+  take(summon);
+}
+
+let retry: ReturnType<typeof setTimeout> | undefined;
+/** A copy of this app that is still closing holds the shortcut for a moment: asked three times more. */
+function take(run: () => void, again = 0): void {
+  clearTimeout(retry);
+  if (globalShortcut.register(SHORTCUT, run)) return;
+  if (again < 3) retry = setTimeout(() => take(run, again + 1), 10_000);
+  if (!again) deps.log('warn', `island: ${SHORTCUT} is taken by another app`);
 }
 
 function made(w: BrowserWindow): void {
@@ -79,12 +88,13 @@ function made(w: BrowserWindow): void {
 
 /** Take the island off the screen. With wake (hidden from its own button), the shortcut still brings it back. */
 export function hide(wake?: () => void): void {
+  clearTimeout(retry);
   globalShortcut.unregister(SHORTCUT);
   on = false;
   watchCursor('island', null);
   win?.destroy();
   win = null;
-  if (wake && !globalShortcut.register(SHORTCUT, wake)) deps.log('warn', `island: ${SHORTCUT} is taken by another app`);
+  if (wake) take(wake);
 }
 
 export const window = (): BrowserWindow | null => win;

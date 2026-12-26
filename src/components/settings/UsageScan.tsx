@@ -307,6 +307,7 @@ function Found({ f, busy, label, onState }: { f: FindResult; busy: boolean; labe
                     <td className="py-1.5 pr-3">
                       <span className={cls(roles.length > 0 && 'font-semibold text-white')}>{m.label}</span>
                       {roles.length > 0 && <span className="ml-2 text-white/55">{roles.map((t) => TIER_LABEL[t]).join(', ')}</span>}
+                      {m.out && <div className="text-white/40">Not ranked. {m.out}</div>}
                       {failed.length > 0 && <div className="text-white/40">{[...new Set(failed.map((x) => x.why ?? 'not passed'))].join('; ')}</div>}
                     </td>
                     <td className="py-1.5 pr-3 font-mono">

@@ -582,7 +582,7 @@ function ApprovalCard({ item, decide }: { item: Extract<Item, { kind: 'approval'
           {/* An ACP agent's call is shown in full in the tool card just above. */}
           {pending && (!item.options || item.toolName === 'mcp__desktop__do') && (
             <div className="mt-2">
-              <ToolInputBody name={item.toolName} input={named?.fields ?? askFields(item.toolName, item.input)} />
+              <ToolInputBody name={item.toolName} input={named?.fields ?? askFields(item.toolName, item.input, item.toolName === 'mcp__krypt__organize_threads' ? useApp.getState().threads : [])} />
             </div>
           )}
           {pending && item.options ? (

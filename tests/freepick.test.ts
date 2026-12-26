@@ -39,6 +39,7 @@ test('last stop: a model on this computer that can call tools', () => {
   assert.equal(onThisComputer([{ id: 'deepseek', kind: 'endpoint', enabled: true, models: ['chat'] }, ollama], new Set()), 'ollama::qwen3:8b');
   assert.equal(onThisComputer([ollama], new Set(['ollama::qwen3:8b'])), null);
   assert.equal(onThisComputer([{ ...ollama, enabled: false }], new Set()), null);
+  assert.equal(onThisComputer([{ ...ollama, models: ['glm-5.3:cloud', 'flint:120b-cloud'] }], new Set()), null, "not Ollama's own servers");
 });
 test('priced at zero is not always free', () => {
   const ids = new Set(['kilo/recursive/flint-v1.1', 'kilo/recursive/flint-v1.1:free', 'kilo/reflection/beam-contributor']);

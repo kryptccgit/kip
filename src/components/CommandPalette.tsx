@@ -112,7 +112,7 @@ function Palette() {
         actions.push(
           active.settledAt
             ? { id: 'unsettle', group: 'Actions', icon: <ArchiveRestore className={ICON} />, label: 'Bring this thread back', run: go(() => void s.unsettleThread(active.id)) }
-            : { id: 'settle', group: 'Actions', icon: <Archive className={ICON} />, label: 'Settle this thread', detail: 'Done with it: out of the list, its worktree cleaned up', run: go(() => void s.settleThread(active.id)) },
+            : { id: 'settle', group: 'Actions', icon: <Archive className={ICON} />, label: 'Archive this thread', detail: 'Done with it: out of the list, its worktree cleaned up (was called Settle)', run: go(() => void s.settleThread(active.id)) },
         );
       }
       if (s.views[active.id]?.items.length) actions.push({ id: 'find', group: 'Actions', icon: <Search className={ICON} />, label: 'Find in this thread', detail: 'Search your messages and the agent’s text', hint: key('find'), run: inThread(() => s.openFind()) });

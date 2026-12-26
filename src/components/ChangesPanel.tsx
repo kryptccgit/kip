@@ -226,7 +226,7 @@ function PrRow({ tid }: { tid: string }) {
           <button
             disabled={!!busy}
             onClick={() => void act('watch', () => window.krypt.prWatch(tid, !pr.watch))}
-            title={pr.watch ? 'Stop PR Watch' : 'PR Watch: check every 2 minutes and wake the agent for failed CI, reviews, comments and conflicts. A merge settles the thread.'}
+            title={pr.watch ? 'Stop PR Watch' : 'PR Watch: check every 2 minutes and wake the agent for failed CI, reviews, comments and conflicts. A merge archives the thread.'}
             className={cls('flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-semibold', pr.watch ? 'border-krypt-purple/50 bg-krypt-purple/15 text-white' : 'border-white/10 text-white/60 hover:text-white')}
           >
             {busy === 'watch' ? <Loader2 className="h-3 w-3 animate-spin" /> : pr.watch ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} {pr.watch ? 'Watching' : 'Watch'}

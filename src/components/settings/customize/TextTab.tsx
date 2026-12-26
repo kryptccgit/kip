@@ -27,6 +27,8 @@ const FONTS: Array<{ id: LookFont; name: string }> = [
   { id: 'outfit', name: 'Outfit' },
   { id: 'rounded', name: 'Rounded' },
   { id: 'oxanium', name: 'Oxanium' },
+  { id: 'rajdhani', name: 'Rajdhani' },
+  { id: 'marcellus', name: 'Marcellus' },
   { id: 'lora', name: 'Lora' },
   { id: 'serif', name: 'Book' },
   { id: 'pixel', name: 'Pixel' },

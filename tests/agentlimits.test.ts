@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { planRows, refusedRow, resetOf, resetSoon, statTokens } from '../electron/agentlimits';
+import { app } from 'electron';
+import { planRows, refresh, refusedRow, resetOf, resetSoon, rows, statTokens } from '../electron/agentlimits';
 import { longestFirst, main, short } from '../shared/limitring';
 import type { LimitInfo } from '../shared/types';
 
@@ -38,11 +39,12 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'krypt-codex-'));
 process.env.CODEX_HOME = home;
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
 let off: string[] = [];
-(globalThis as { __fake?: unknown }).__fake = { './store': { settings: () => ({ agentLimitsOff: off }), provider: (id: string) => (id === 'codex' ? { id, kind: 'acp', enabled: true } : undefined) } };
+let added: Array<{ id: string; kind: string; name: string; enabled: boolean; accountOf: string }> = [];
+(globalThis as { __fake?: unknown }).__fake = { './store': { settings: () => ({ agentLimitsOff: off }), providers: () => [...added], provider: (id: string) => (id === 'codex' ? { id, kind: 'acp', enabled: true } : added.find((p) => p.id === id)) } };
 const MIN = 60_000;
-const said = (primary: [number, number], secondary: [number, number]): void => {
+const said = (primary: [number, number], secondary: [number, number], home0 = home): void => {
   const w = ([pct, inMin]: [number, number], minutes: number) => ({ used_percent: pct, window_minutes: minutes, resets_at: Math.round((Date.now() + inMin * MIN) / 1000) });
-  const dir = path.join(home, 'sessions', '2026', '12', '24');
+  const dir = path.join(home0, 'sessions', '2026', '12', '24');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'rollout-1.jsonl'), `${JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: w(primary, 300), secondary: w(secondary, 10080) } } })}\n`);
 };
@@ -75,6 +77,29 @@ test('a line written a moment after the refusal is still read, and threads refus
   setTimeout(() => said([100, 45], [10, 5000]), 400);
   const both = await Promise.all([resetSoon('codex'), resetSoon('codex')]);
   assert.deepEqual(both.map(inMin), [45, 45]);
+});
+test('two Codex accounts: each is read from its own folder, under its own name', async () => {
+  const work = { id: 'codex-0a1b2c3d', kind: 'acp', name: 'Codex (Work)', enabled: true, accountOf: 'codex' };
+  added = [work];
+  const its = path.join(app.getPath('userData'), 'accounts', work.id);
+  try {
+    said([20, 60], [30, 5000]);
+    said([100, 90], [40, 5000], its);
+    await refresh(true);
+    assert.deepEqual(rows().map((r) => [r.type, r.name, r.utilization]), [
+      ['agent:codex:primary', 'Codex 5-hour', 0.2], ['agent:codex:secondary', 'Codex weekly', 0.3],
+      ['agent:codex-0a1b2c3d:primary', 'Codex (Work) 5-hour', 1], ['agent:codex-0a1b2c3d:secondary', 'Codex (Work) weekly', 0.4],
+    ]);
+    assert.equal(inMin(await resetSoon(work.id)), 90);
+    assert.equal(resetOf('codex'), null, 'one that is full says nothing about the other');
+    off = [work.id];
+    await refresh(true);
+    assert.deepEqual(rows().map((r) => r.type), ['agent:codex:primary', 'agent:codex:secondary']);
+  } finally {
+    off = [];
+    added = [];
+    fs.rmSync(its, { recursive: true, force: true });
+  }
 });
 test('a source the person switched off is not read', async () => {
   said([100, 45], [10, 5000]);

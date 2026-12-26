@@ -25,16 +25,33 @@ export function PopMenu({ anchor, onClose, children, width = 236 }: { anchor: DO
   const close = useRef(onClose);
   close.current = onClose;
   const opener = useRef(pressed);
+  const placed = useRef<DOMRect | null>(null);
 
   // Below the anchor, or above it when there's no room; always inside the window, and under the title bar, where
   // Windows and Linux draw the window's own buttons over the page.
   useLayoutEffect(() => {
     const h = box.current?.offsetHeight ?? 0;
+    // Placed once per anchor: drawn again (any thread's change does that) it stays where it is, or its rows would move under the pointer.
+    const fits = Math.max(48, window.innerHeight - 8 - h);
+    if (placed.current === anchor) return setPos((p) => (p && p.top > fits ? { ...p, top: fits } : p));
+    placed.current = anchor;
     const left = Math.round(Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8)));
     const below = anchor.bottom + 4;
     const top = Math.round(below + h > window.innerHeight - 8 ? Math.max(48, anchor.top - h - 4) : below);
     setPos((p) => (p && p.left === left && p.top === top ? p : { left, top }));
   }, [anchor, width, children]);
+
+  // Something inside opened or closed (Snooze's times) without the menu being drawn again: moved up only as far as it needs.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const o = new ResizeObserver(() => {
+      const fits = Math.max(48, window.innerHeight - 8 - el.offsetHeight);
+      setPos((p) => (p && p.top > fits ? { ...p, top: fits } : p));
+    });
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
 
   useEffect(() => {
     const inside = (n: EventTarget | null): boolean => n instanceof Node && !!box.current?.contains(n);

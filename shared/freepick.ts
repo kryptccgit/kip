@@ -130,11 +130,11 @@ const SOONEST = 5 * 60_000;
 /** When a thread with nowhere left to go looks again: the first stop to wake. Null with no stop at all. */
 export const wakeAt = (stops: FreeStop[], now: number): number | null => (stops.length ? Math.max(now + SOONEST, Math.min(...stops.map((s) => s.until))) : null);
 
-/** A model server on this computer that can do a thread's work: turned on, and a model that can call tools. */
+/** A model server on this computer that can do a thread's work: turned on, and a model that can call tools. Ollama also lists `…:cloud` models, which run on its own servers under the person's account: not those. */
 export function onThisComputer(list: Array<{ id: string; kind: string; local?: boolean; enabled?: boolean; models?: string[]; noTools?: string[] }>, done: ReadonlySet<string>): string | null {
   for (const p of list) {
     if (p.kind !== 'endpoint' || !p.local || !p.enabled) continue;
-    const m = (p.models ?? []).find((x) => !p.noTools?.includes(x) && !/embed|rerank|whisper/i.test(x) && !done.has(`${p.id}::${x}`));
+    const m = (p.models ?? []).find((x) => !p.noTools?.includes(x) && !/embed|rerank|whisper|[:-]cloud$/i.test(x) && !done.has(`${p.id}::${x}`));
     if (m) return `${p.id}::${m}`;
   }
   return null;

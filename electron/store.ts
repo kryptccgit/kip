@@ -6,6 +6,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_CLAUDE, firstModel, DEFAULT_ROUTING, DEFAULT_SETTINGS, KIP, type Automation, type CommandInfo, type Connector, type Item, type Project, type ProviderConfig, type Settings, type ThreadMeta, type Tier } from '../shared/types';
 import { startsOnAuto } from '../shared/agentTiers';
+import { follow } from '../shared/accounts';
 import { PRESET_OWNED, PROVIDER_PRESETS } from '../shared/presets';
 import { tunedOf } from '../shared/tune';
 import { CONTEXT_KNOBS, SAVE_KNOBS, TOKEN_PRESETS, tokenPresetOf } from '../shared/tokenPresets';
@@ -228,7 +229,7 @@ function mergePresets(saved: ProviderConfig[]): ProviderConfig[] {
     }
     out.push(merged);
   }
-  for (const p of saved) if (!p.preset && !out.some((x) => x.id === p.id)) out.push(p);
+  for (const p of saved) if (!p.preset && !out.some((x) => x.id === p.id)) out.push(follow(p, out));
   return out;
 }
 
@@ -279,7 +280,7 @@ export function removeProvider(pid: string): void {
   index.providers = index.providers.filter((x) => x.id !== pid);
   secrets.set(`key:${pid}`, null);
   // The model goes with it: Claude would be asked for a model only that server had.
-  if (index.settings.defaultProvider === pid) index.settings = { ...index.settings, defaultProvider: 'claude', defaultModel: DEFAULT_CLAUDE };
+  if (index.settings.defaultProvider === pid) index.settings = { ...index.settings, defaultProvider: 'claude', defaultModel: DEFAULT_CLAUDE, ...(p.accountOf ? { defaultLeft: p.accountOf } : {}) };
   if (index.settings.kipProvider === pid) index.settings = { ...index.settings, kipProvider: undefined, kipModel: undefined };
   saveIndex();
 }

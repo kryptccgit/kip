@@ -2,7 +2,7 @@ import type { FreeState } from '@shared/free';
 import { FreeKeys } from './FreeKeys';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, Check, Download, FolderPlus, Loader2, Play, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Download, FolderPlus, Gauge, Loader2, Play, RefreshCw, Sparkles } from 'lucide-react';
 import { startsOnAuto } from '@shared/agentTiers';
 import { DEFAULT_CLAUDE, firstModel, KIP, type AiFound, type ClaudeAccount, type ProviderView } from '@shared/types';
 import { useApp } from '../state/store';
@@ -207,7 +207,7 @@ function Guide({ close }: { close: (tour?: boolean) => void }) {
           {page === 1 && <ScanPage acct={acct} recheck={checkClaude} adder={adder} onScanning={setScanning} />}
           {page === 2 && <MainPage acct={acct} picked={picked} onPick={() => setPicked(true)} />}
           {page === 3 && <PermissionsPage />}
-          {page === 4 && <BeginPage begin={close} />}
+          {page === 4 && <BeginPage begin={close} canTune={leads.length > 0} />}
         </div>
       </div>
 
@@ -690,7 +690,7 @@ function PermissionsPage() {
 }
 
 /** The last page: Kip's head, as on the logo, and one button. The folder and the tour are offered, never in the way. */
-function BeginPage({ begin }: { begin: (tour: boolean) => void }) {
+function BeginPage({ begin, canTune }: { begin: (tour: boolean) => void; /** An AI here can answer, so there is something to tune. */ canTune: boolean }) {
   const projects = useApp((s) => s.projects);
   const addProject = useApp((s) => s.addProject);
   const project = projects.filter((p) => !p.scratch && !p.scan).at(-1);
@@ -724,6 +724,20 @@ function BeginPage({ begin }: { begin: (tour: boolean) => void }) {
         <button onClick={() => begin(true)} className={small}>
           <Sparkles className="h-4 w-4" /> Show me around first
         </button>
+        {canTune && (
+          <button
+            data-begin-tune
+            onClick={() => {
+              begin(false);
+              // Its own dialog, once the guide is off the screen. Nothing runs until its button is pressed.
+              setTimeout(() => useApp.setState({ showTune: {} }), 300);
+            }}
+            className={small}
+            title="Tests your AI on a few small tasks and finds the cheapest settings that still work. It shows what that costs first."
+          >
+            <Gauge className="h-4 w-4" /> Tune my setup
+          </button>
+        )}
         <button onClick={() => void addProject()} className={small} title={project?.path ?? 'Threads then work in that folder. You can add one any time from the sidebar.'}>
           {project ? <Check className="h-4 w-4 text-emerald-300" /> : <FolderPlus className="h-4 w-4" />} {project ? project.name : 'Open a project folder'}
         </button>

@@ -1,3 +1,4 @@
+import { othersOf } from '../shared/accounts';
 import { headLine } from '../shared/headroom';
 import type { Mark } from '../shared/out';
 import { whenAt } from '../shared/turnend';
@@ -31,6 +32,7 @@ export function aiLines(rows: LimitInfo[], now: number): string[] {
       const head = headLine(p.id, rows, now);
       return [
         `- ${p.name} (${kindOf(p)})${p.id === s.defaultProvider ? ", the user's default" : ''}${models.length ? `: ${models.slice(0, 6).join(', ')}${models.length > 6 ? ', …' : ''}` : ''}`,
+        ...(p.accountOf ? [`the user's other account of ${store.provider(p.accountOf)?.name ?? p.accountOf}: use it only when they name it, never because another account is out`] : []),
         ...(all ? [until(all)] : some.slice(0, 3)),
         ...(head ? [head] : []),
       ].join(' · ');

@@ -355,8 +355,12 @@ export async function handle(cmd: string, b: Body, version: string): Promise<unk
     }
     case 'back':
       return { message: await runner.rewind(mine(b).id, str(b.item), b.what === 'chat' || b.what === 'files' ? b.what : 'both') };
-    case 'fork':
-      return { id: (await runner.fork(mine(b).id)).id };
+    case 'fork': {
+      const t = await runner.fork(mine(b).id);
+      // Ultracode is switched on in the window only: a copy made from here starts without it.
+      if (t.ultra) store.updateThread(t.id, { ultra: undefined, ultraOut: undefined });
+      return { id: t.id };
+    }
     case 'keep': {
       const cwd = str(b.cwd);
       const p = placeOf(store.projects(), cwd);

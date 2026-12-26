@@ -6,7 +6,7 @@ import * as git from './git';
 import * as runner from './runner';
 import * as store from './store';
 
-// Settling a thread: done with it. It leaves the sidebar's main list and its
+// Archiving a thread (called settling in the code, and in the window until 2026-12-26): done with it. It leaves the sidebar's main list and its
 // worktree is removed a few seconds later (only when nothing in it is
 // uncommitted and nothing git ignores in it is the only copy; the branch
 // stays if it has commits nothing else has), so an
@@ -113,24 +113,24 @@ async function removeFolder(tid: string): Promise<void> {
 export async function settle(tid: string): Promise<string> {
   const t = store.thread(tid);
   if (!t) throw new Error('Thread not found.');
-  if (t.projectId === KIP || t.side) throw new Error('Kip and side chats are not settled.');
+  if (t.projectId === KIP || t.side) throw new Error('Kip and side chats are not archived.');
   if (deps.isRunning(tid)) throw new Error('Stop the agent first.');
   // It would carry on by itself at its limit's reset, with its folder gone. Whoever waits on it hears that it does not.
   runner.cancelWait(tid, true, true);
   // Queued messages are the person's own words: they stay, paused, for Resume once the thread is back.
   emit(store.updateThread(tid, { settledAt: Date.now(), ...(t.queue?.length ? { queuePaused: true } : {}), pr: t.pr ? { ...t.pr, watch: false } : undefined }));
-  if (!t.worktree || !fs.existsSync(t.worktree.path)) return 'Settled.';
-  if (!(await git.isClean(t.worktree.path))) return `Settled. Its worktree has uncommitted changes, so it stays: ${t.worktree.path}`;
+  if (!t.worktree || !fs.existsSync(t.worktree.path)) return 'Archived.';
+  if (!(await git.isClean(t.worktree.path))) return `Archived. Its worktree has uncommitted changes, so it stays: ${t.worktree.path}`;
   const here = t.worktree.path;
   const proj = store.project(t.projectId);
   const why = proj ? (await leaving(here, proj.path)).why : '';
-  if (why) return `Settled. Its worktree ${why}, so it stays: ${here}`;
+  if (why) return `Archived. Its worktree ${why}, so it stays: ${here}`;
   const others = store.threads().filter((x) => x.id !== tid && !x.settledAt && x.worktree?.path === here).length;
-  if (others) return `Settled. Its worktree stays while ${others === 1 ? 'another thread works' : `${others} other threads work`} in it.`;
+  if (others) return `Archived. Its worktree stays while ${others === 1 ? 'another thread works' : `${others} other threads work`} in it.`;
   const old = timers.get(tid);
   if (old) clearTimeout(old);
   timers.set(tid, setTimeout(() => void removeFolder(tid), GRACE_MS));
-  return 'Settled. Its worktree goes in a few seconds; the branch stays.';
+  return 'Archived. Its worktree goes in a few seconds; the branch stays.';
 }
 
 /** Bring a settled thread back, and its worktree if it was removed. */

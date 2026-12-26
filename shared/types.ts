@@ -278,6 +278,8 @@ export interface ProviderConfig {
   keyEnv?: string;
   /** Came from a preset (kept in sync), or added by the user. */
   preset?: boolean;
+  /** acp: another account of this service ('codex'), in a folder of its own (electron/accounts.ts). Set by the app only. */
+  accountOf?: string;
 }
 
 /** The model to start on when nobody picked one: the first that can call tools (a server lists by name, not by use). */
@@ -654,6 +656,10 @@ export interface ThreadMeta {
   model: string;
   effort: Effort;
   mode: PermissionMode;
+  /** Ultracode, switched on for this thread by the person in the window (shared/ultra.ts). */
+  ultra?: true;
+  /** It is on and Claude Code said it can't run it here (the model, the plan or a setting). */
+  ultraOut?: true;
   createdAt: number;
   updatedAt: number;
   /** Total spend reported by the agent across this thread's turns. */
@@ -1551,6 +1557,8 @@ export interface Settings {
   opRefs?: boolean;
   /** Agents and services whose own usage limits are not read for the sidebar (electron/agentlimits.ts). Missing: every one that is on is read. */
   agentLimitsOff?: string[];
+  /** The account new threads ran on was removed: its service. The app does not put them on another account of it by itself. Gone once a default is picked. */
+  defaultLeft?: string;
   /** Which containers those tools reach: all, or only ones Docker Compose started from the thread's folder. Missing: all. */
   dockerScope?: 'all' | 'project';
   /** Offline dictation: the microphone button transcribes on this computer with whisper.cpp instead of ElevenLabs. Missing: off. */
@@ -1638,6 +1646,8 @@ export interface Settings {
   trustedRuns?: Record<string, string[]>;
   /** Backups ("provider::model", in order) a Claude Code thread moves to when its model runs out of quota. */
   failover: string[];
+  /** At a limit, a thread moves to the person's other account of the same service by itself. Off unless they turn it on, on the account's card. */
+  accountSwitch?: boolean;
   /** Share new work (electron/spread.ts): a new thread starts on whichever of these AIs (provider ids) has room. Missing or off: on the default. */
   share?: { on: boolean; ais: string[] };
   /** What an agent wants remembered waits for the person's yes. */
@@ -3019,6 +3029,8 @@ export interface FindModel {
   label: string;
   runs: ScanRun[];
   warm?: { tokens: number; cost: number | null };
+  /** It stopped answering partway (a limit, a refusal), so it is not ranked. */
+  out?: string;
 }
 
 export interface FindResult {

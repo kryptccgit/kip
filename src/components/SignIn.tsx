@@ -42,7 +42,7 @@ export function SignIn({ close }: { close: () => void }) {
     term.open(el);
     try { fit.fit(); } catch { /* not laid out yet */ }
     // Ctrl+V pastes (the code the browser shows) the way a text box does; a terminal would send ^V.
-    term.attachCustomKeyEventHandler((e) => !(e.type === 'keydown' && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v'));
+    term.attachCustomKeyEventHandler((e) => !(e.type === 'keydown' && (e.ctrlKey || e.metaKey) && !e.altKey && e.key?.toLowerCase() === 'v'));
 
     let key: string | null = null;
     let dead = false;

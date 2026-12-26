@@ -13,9 +13,13 @@ export interface SetDeps {
   save(patch: Partial<Settings>): void;
   /** An agent and model that are on, by the names the person uses. A sentence: there is none. */
   pick(agent?: string, model?: string): { provider: string; model: string } | string;
+  /** Two accounts of one service: the person moves between those, not Kip. */
+  other(a: string, b: string): boolean;
 }
 let deps: SetDeps;
 export const init = (d: SetDeps): void => void (deps = d);
+
+const SAME = 'That is another account of the same service. The user switches accounts themselves, in the model menu or in Settings.';
 
 export const NAMES = ['read_settings', 'change_settings'];
 
@@ -35,11 +39,11 @@ async function change(confirm: Confirm, a: { settings?: Record<string, unknown>;
   no ??= add(settingsPatch(s, a.settings ?? {}));
   if (!no && (a.default_agent || a.default_model)) {
     const who = deps.pick(a.default_agent, a.default_model);
-    no = typeof who === 'string' ? who : add({ patch: { defaultProvider: who.provider, ...(who.model ? { defaultModel: who.model } : {}) }, said: [`New threads run on ${a.default_agent ?? who.provider}${who.model ? ` with ${who.model}` : ''}`] });
+    no = typeof who === 'string' ? who : deps.other(s.defaultProvider, who.provider) ? SAME : add({ patch: { defaultProvider: who.provider, ...(who.model ? { defaultModel: who.model } : {}) }, said: [`New threads run on ${a.default_agent ?? who.provider}${who.model ? ` with ${who.model}` : ''}`] });
   }
   if (!no && (a.kip_agent || a.kip_model)) {
     const who = deps.pick(a.kip_agent, a.kip_model);
-    no = typeof who === 'string' ? who : add({ patch: { kipProvider: who.provider, kipModel: who.model }, said: [`Kip runs on ${a.kip_agent ?? who.provider}${who.model ? ` with ${who.model}` : ''} from his next conversation`] });
+    no = typeof who === 'string' ? who : deps.other(s.kipProvider ?? s.defaultProvider, who.provider) ? SAME : add({ patch: { kipProvider: who.provider, kipModel: who.model }, said: [`Kip runs on ${a.kip_agent ?? who.provider}${who.model ? ` with ${who.model}` : ''} from his next conversation`] });
   }
   if (!no && a.auto_model !== undefined) {
     const routing = { ...s.routing, ...patch.routing };

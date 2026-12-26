@@ -6,7 +6,7 @@ import type { ThreadMeta } from '../shared/types';
 
 const LIST = ['claude::sonnet', 'or::m1', 'codex::'];
 const pick = (o: { from?: string; tried?: string[]; accountWide?: boolean; out?: string[]; known?: string[]; off?: string[]; list?: string[] }): string | null =>
-  pickBackup(o.list ?? LIST, { from: o.from ?? 'claude::opus', tried: new Set(o.tried), accountWide: o.accountWide ?? false, ok: (k) => !o.off?.includes(k), out: (k) => (o.known?.includes(k) ? 'known' : o.out?.includes(k) ? 'guess' : null) });
+  pickBackup(o.list ?? LIST, { other: (a, b) => a !== b && a.startsWith('codex') && b.startsWith('codex'), from: o.from ?? 'claude::opus', tried: new Set(o.tried), accountWide: o.accountWide ?? false, ok: (k) => !o.off?.includes(k), out: (k) => (o.known?.includes(k) ? 'known' : o.out?.includes(k) ? 'guess' : null) });
 
 test('the first backup that is on and not out', () => {
   assert.equal(pick({}), 'claude::sonnet');
@@ -39,6 +39,16 @@ test('what was tried never comes back, and an empty list has nowhere to go', () 
   assert.equal(pick({ tried: LIST, out: LIST }), null);
   assert.equal(pick({ off: LIST }), null);
   assert.equal(pick({ list: [] }), null);
+});
+
+test('another account of what ran out is never the backup, also with nothing else left', () => {
+  const list = ['codex-work::', 'or::m1'];
+  assert.equal(pick({ from: 'codex::', list, accountWide: true }), 'or::m1');
+  assert.equal(pick({ from: 'codex::', list, accountWide: false }), 'or::m1', 'nor for a limit on one model');
+  assert.equal(pick({ from: 'codex::', list: ['codex-work::'] }), null);
+  assert.equal(pick({ from: 'codex-work::', list: ['codex::'] }), null, 'both ways');
+  assert.equal(pick({ from: 'or::m1', list: ['codex::', 'codex-work::'], tried: ['codex::'] }), null, 'nor after a stop elsewhere');
+  assert.equal(pick({ from: 'claude::opus', list }), 'codex-work::', 'a thread on another service may use it');
 });
 
 const MIN = 60_000;
@@ -92,7 +102,7 @@ test('settled by hand: the wait ends and its owner is told', async () => {
   threads = { a: t('a', { until: Date.now() + DAY, why: 'usage limit', n: 1 }) };
   settle.init({ isRunning: () => false, waiting: () => false } as never);
   settle.shutdown();
-  assert.equal(await settle.settle('a'), 'Settled.');
+  assert.equal(await settle.settle('a'), 'Archived.');
   assert.deepEqual(said, [['a', true, false]]);
   assert.ok(threads.a.settledAt);
 });

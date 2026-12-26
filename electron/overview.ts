@@ -5,6 +5,7 @@ import { KIP, type BoardThread, type DockThread, type PhoneThread, type FloatSta
 import { askWords, kipWaits, waitsFirst, WAITS_NOTE } from '../shared/plain';
 import { readable } from '../shared/shell';
 import { waits } from '../shared/turnend';
+import { workflowName } from '../shared/ultra';
 import { unmark } from '../shared/unmark';
 import { freeWhy, whenText } from '../shared/when';
 import * as store from './store';
@@ -48,6 +49,7 @@ export function toolLine(it: Extract<Item, { kind: 'tool' }>): string {
   if (n === 'WebSearch') return cut(`Searching the web: ${String(i.query ?? '')}`, 90);
   if (n === 'WebFetch') return cut(`Reading ${String(i.url ?? 'a page')}`, 90);
   if (n === 'Task' || n === 'Agent') return cut(`Subagent: ${String(i.description ?? '')}`, 90);
+  if (n === 'Workflow') return cut(`Workflow: ${workflowName(i) || 'many agents'}`, 90);
   if (n === 'TodoWrite') return 'Updating its todo list';
   if (n === 'mcp__kryptpay__change' || n === 'mcp__kryptpay__get') return cut(`Krypt Pay: ${n.endsWith('get') ? 'GET' : String(i.method ?? '')} ${String(i.path ?? '')}`, 90);
   if (n.startsWith('mcp__databases__')) return cut(databases.line(n, i) ?? n, 90);
@@ -134,7 +136,7 @@ export function askOf(t: ThreadMeta, it: Item, clean: (s: string) => string = cl
   if (it.kind === 'approval' && it.status === 'pending') {
     const input = it.input ?? {};
     const line = toolLine({ kind: 'tool', id: it.id, name: it.toolName, input, status: 'running' });
-    const ask = askWords({ tool: it.toolName, kind: it.toolKind, title: it.title, input, cwd: folderOf(t) }, line, store.automations(), clean);
+    const ask = askWords({ tool: it.toolName, kind: it.toolKind, title: it.title, input, cwd: folderOf(t) }, line, store.automations(), clean, it.toolName === 'mcp__krypt__organize_threads' ? store.threads() : []);
     const s = store.settings();
     if (it.toolName === 'mcp__krypt__create_automation' && (input.mode ? waitsFirst(String(input.mode)) : kipWaits(s))) ask.detail = `${WAITS_NOTE}\n\n${ask.detail ?? ''}`.trim();
     // What a yes loosens, where only the title and the details are shown.

@@ -11,6 +11,8 @@ export function pickBackup(
     tried: Set<string>;
     /** The limit is the account's, not one model's. */
     accountWide: boolean;
+    /** Two accounts of one service (shared/accounts.ts): the person switches those by hand, so no thread moves between them. */
+    other(a: string, b: string): boolean;
     /** Set up, on, and allowed for this thread. */
     ok(key: string): boolean;
     /** Out now: until a time its service gave, or by a guess. Null: not out. */
@@ -18,7 +20,8 @@ export function pickBackup(
   },
 ): string | null {
   const pid = (k: string): string => (k.includes('::') ? k.slice(0, k.indexOf('::')) : 'claude');
-  const can = list.filter((k) => !o.tried.has(k) && o.ok(k) && !(o.accountWide && pid(k) === pid(o.from)));
+  const been = [o.from, ...o.tried].map(pid);
+  const can = list.filter((k) => !o.tried.has(k) && o.ok(k) && !(o.accountWide && pid(k) === pid(o.from)) && !been.some((b) => o.other(b, pid(k))));
   // With all of them out, the first whose mark is only a guess: that one may be over. One out until a known time could only
   // refuse, and the thread would have lost its session for it.
   return can.find((k) => !o.out(k)) ?? can.find((k) => o.out(k) === 'guess') ?? null;

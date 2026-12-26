@@ -20,11 +20,11 @@ const agoOf = (at: number): string => {
   return age < 90_000 ? 'just now' : age < 3600_000 ? `${Math.round(age / 60_000)} min ago` : `${Math.round(age / 3600_000)} h ago`;
 };
 export const nameOf = (id: string, rows: LimitInfo[]): string => (serviceName(id) !== id ? serviceName(id) : (rows.find((l) => l.used)?.name ?? id));
-const labelOf = (id: string, l: LimitInfo): string => {
+const labelOf = (id: string, l: LimitInfo, name: string): string => {
   const known = PLAN[l.type ?? ''];
   if (known) return known;
   const n = l.name ?? l.type ?? '';
-  const own = [serviceName(id), 'Claude'].find((s) => n.startsWith(`${s} `));
+  const own = [name, serviceName(id), 'Claude'].find((s) => n.startsWith(`${s} `));
   const s = own ? n.slice(own.length + 1) : n;
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
@@ -52,7 +52,7 @@ export function Ring({ id, rows, reading, onRead }: { id: string; rows: LimitInf
   const C = 2 * Math.PI * R;
   const fill = reached ? 100 : Math.min(pct ?? 0, 100);
   const name = nameOf(id, rows);
-  const lines = longestFirst(own).map((l) => ({ key: l.type ?? '', label: labelOf(id, l), pct: pctOf(l), said: l.value ?? (l.status === 'rejected' ? 'Used up' : pctOf(l) != null ? `${pctOf(l)}%` : 'Nearly used up'), out: l.status === 'rejected', warn: l.status === 'allowed_warning' || (pctOf(l) ?? 0) >= 80, resets: whenOf(l.resetsAt) }));
+  const lines = longestFirst(own).map((l) => ({ key: l.type ?? '', label: labelOf(id, l, name), pct: pctOf(l), said: l.value ?? (l.status === 'rejected' ? 'Used up' : pctOf(l) != null ? `${pctOf(l)}%` : 'Nearly used up'), out: l.status === 'rejected', warn: l.status === 'allowed_warning' || (pctOf(l) ?? 0) >= 80, resets: whenOf(l.resetsAt) }));
   const said = [name, ...lines.map((l) => `${l.label}: ${l.said}`), ...(used ? [`${used.today != null ? 'In' : 'Through Kip in'} 30 days: ${short(used.month)} tokens`] : [])].join('. ');
   const open = (): void => {
     const r = at.current?.getBoundingClientRect();

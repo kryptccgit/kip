@@ -12,7 +12,7 @@ export type LookCode = 'muted' | 'vivid' | 'plain';
 export type LookWidth = 'narrow' | 'normal' | 'wide';
 
 /** Fonts for the app and for replies. All but `system`, `serif` and `own` come with it (public/fonts). */
-export const LOOK_FONTS = ['chakra', 'system', 'inter', 'grotesk', 'outfit', 'rounded', 'lora', 'serif', 'oxanium', 'pixel', 'mono', 'own'] as const;
+export const LOOK_FONTS = ['chakra', 'system', 'inter', 'grotesk', 'outfit', 'rounded', 'lora', 'serif', 'oxanium', 'marcellus', 'rajdhani', 'pixel', 'mono', 'own'] as const;
 export type LookFont = (typeof LOOK_FONTS)[number];
 export const CODE_FONTS = ['jetbrains', 'fira', 'plex', 'spacemono', 'system'] as const;
 export type CodeFont = (typeof CODE_FONTS)[number];
@@ -22,7 +22,7 @@ export const HOVERS = ['none', 'lift', 'grow', 'glow'] as const;
 export const BUBBLES = ['glass', 'accent', 'outline', 'plain'] as const;
 
 /** Moving backdrops drawn by the app (src/components/backdrops). */
-export const LIVE_BACKDROPS = ['aurora', 'mesh', 'stars', 'warp', 'waves', 'rain', 'particles', 'grid', 'embers', 'bubbles'] as const;
+export const LIVE_BACKDROPS = ['aurora', 'mesh', 'stars', 'warp', 'waves', 'rain', 'particles', 'grid', 'embers', 'bubbles', 'marble', 'blossom', 'city'] as const;
 export type LiveBackdrop = (typeof LIVE_BACKDROPS)[number];
 /** What is behind everything. `plain` is the app's own near-black. */
 export interface Backdrop {

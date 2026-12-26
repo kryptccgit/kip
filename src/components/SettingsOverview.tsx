@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { THEMES, cleanLook } from '@shared/look';
 import { profilesOf, type ProfileState } from '@shared/profile';
 import { ChevronRight, Search } from 'lucide-react';
@@ -18,7 +18,7 @@ import { NAV, itemOf, type HubId } from './hubNav';
 import { pluginOn } from './settings/PluginsTab';
 
 // The first page the cog opens: one card per group of settings, each line a thing with its state now. A line opens
-// its page (and scrolls to its part of it); the search box finds any setting by name. It reads what the window
+// its page (and scrolls to its part of it); the search box, on every page, finds any setting by name. It reads what the window
 // already knows and asks main for nothing.
 
 interface Line {
@@ -98,39 +98,52 @@ function useLines(): Record<string, Line[]> {
   }, [s, providers, connectors, facts, plates, repings, going]);
 }
 
-export function SettingsOverview({ go }: { go: (id: HubId, find?: string) => void }) {
-  const lines = useLines();
+/**
+ * The search over every setting, above each page of Settings (HubPage.tsx). While there are words in it, what matches
+ * stands in the page's place; the page itself stays, so nothing half typed in it is lost.
+ */
+export function SettingsSearch({ at, go, focus, children }: { at: HubId; go: (id: HubId, find?: string) => void; /** On the first page the keys go straight to it. */ focus?: boolean; children: ReactNode }) {
   const [query, setQuery] = useState('');
+  // Another page picked from the list: that page, not the old words' matches over it.
+  useEffect(() => setQuery(''), [at]);
   const hits = useMemo(() => searchAll(query), [query]);
   const q = query.trim();
+  const open = (h: SettingHit): void => {
+    setQuery('');
+    go(h.tab, h.label);
+  };
   return (
     <>
-      <label className="input mb-6 flex items-center gap-2 py-2">
-        <Search className="h-4 w-4 shrink-0 text-krypt-muted" />
-        <input
-          autoFocus
-          className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/35"
-          placeholder="Search settings: ceiling, sandbox, Telegram, effort…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && hits[0]) go(hits[0].tab, hits[0].label);
-            // Esc empties the box first; a second one leaves Settings.
-            if (e.key === 'Escape' && query) {
-              e.preventDefault();
-              setQuery('');
-            }
-          }}
-        />
-      </label>
+      {/* The page's close button stands at the right of this line. */}
+      <div className="mb-6 pr-3 max-[1240px]:pr-8">
+        <label className="input flex items-center gap-2 py-2">
+          <Search className="h-4 w-4 shrink-0 text-krypt-muted" />
+          <input
+            autoFocus={focus}
+            aria-label="Search settings"
+            className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/35"
+            placeholder="Search settings: ceiling, sandbox, Telegram, effort…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && hits[0]) open(hits[0]);
+              // Esc empties the box first; a second one leaves Settings.
+              if (e.key === 'Escape' && query) {
+                e.preventDefault();
+                setQuery('');
+              }
+            }}
+          />
+        </label>
+      </div>
 
-      {q ? (
+      {q && (
         <div className="space-y-0.5">
           {hits.length === 0 && <div className="text-sm text-krypt-muted">No setting matches &quot;{q}&quot;.</div>}
           {hits.map((h) => {
             const page = itemOf(h.tab);
             return (
-              <button key={`${h.tab}|${h.label}`} onClick={() => go(h.tab, h.label)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-white/[0.05]">
+              <button key={`${h.tab}|${h.label}`} onClick={() => open(h)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-white/[0.05]">
                 <page.icon className="h-4 w-4 shrink-0 text-white/45" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-white">{h.label}</span>
@@ -141,29 +154,35 @@ export function SettingsOverview({ go }: { go: (id: HubId, find?: string) => voi
             );
           })}
         </div>
-      ) : (
-        <div className="grid grid-cols-1 items-start gap-4 min-[1180px]:grid-cols-2">
-          {NAV.map((g) => (
-            <div key={g.group} className="glass-card rounded-2xl p-2">
-              <div className="flex items-center gap-2 px-3 pb-1.5 pt-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{g.group}</span>
-              </div>
-              {lines[g.group].map((l) => {
-                const page = itemOf(l.to);
-                return (
-                  <button key={l.label} onClick={() => go(l.to, l.find)} title={`Open ${page.label}`} className="group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-white/[0.05]">
-                    <page.icon className="h-4 w-4 shrink-0 text-white/45 group-hover:text-krypt-purple" />
-                    <span className="shrink-0 text-sm font-semibold text-white">{l.label}</span>
-                    <span className={l.lit ? 'min-w-0 flex-1 truncate text-right text-xs text-white/75' : 'min-w-0 flex-1 truncate text-right text-xs text-white/35'}>{l.state}</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/25 group-hover:text-white" />
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
       )}
+      <div className={q ? 'hidden' : undefined}>{children}</div>
     </>
+  );
+}
+
+export function SettingsOverview({ go }: { go: (id: HubId, find?: string) => void }) {
+  const lines = useLines();
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 min-[1180px]:grid-cols-2">
+      {NAV.map((g) => (
+        <div key={g.group} className="glass-card rounded-2xl p-2">
+          <div className="flex items-center gap-2 px-3 pb-1.5 pt-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{g.group}</span>
+          </div>
+          {lines[g.group].map((l) => {
+            const page = itemOf(l.to);
+            return (
+              <button key={l.label} onClick={() => go(l.to, l.find)} title={`Open ${page.label}`} className="group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-white/[0.05]">
+                <page.icon className="h-4 w-4 shrink-0 text-white/45 group-hover:text-krypt-purple" />
+                <span className="shrink-0 text-sm font-semibold text-white">{l.label}</span>
+                <span className={l.lit ? 'min-w-0 flex-1 truncate text-right text-xs text-white/75' : 'min-w-0 flex-1 truncate text-right text-xs text-white/35'}>{l.state}</span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/25 group-hover:text-white" />
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }
 

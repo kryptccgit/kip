@@ -207,6 +207,8 @@ const api = {
   mcpStatus: (tid: string): Promise<ConnectorStatus[] | null> => ipcRenderer.invoke('thread:mcp', tid),
   setModel: (tid: string, model: string): Promise<void> => ipcRenderer.invoke('thread:model', tid, model),
   setEffort: (tid: string, effort: Effort): Promise<void> => ipcRenderer.invoke('thread:effort', tid, effort),
+  /** Ultracode on or off for a thread. Resolves to why not, or null. */
+  setUltra: (tid: string, on: boolean): Promise<string | null> => ipcRenderer.invoke('thread:ultra', tid, on),
   /** Auto model on or off for a thread. */
   setAuto: (tid: string, on: boolean): Promise<void> => ipcRenderer.invoke('thread:auto', tid, on),
   /** Where Auto would send this message now (Settings, Auto model). */
@@ -313,6 +315,12 @@ const api = {
   saveSettings: (patch: Partial<Settings>): Promise<Settings> => ipcRenderer.invoke('settings:save', patch),
   saveProvider: (p: ProviderConfig): Promise<ProviderView[]> => ipcRenderer.invoke('providers:save', p),
   removeProvider: (pid: string): Promise<ProviderView[]> => ipcRenderer.invoke('providers:remove', pid),
+  /** Another account of a service, with a folder and sign-in of its own (electron/accounts.ts). `error`: why not, or what is left to do. */
+  accounts: {
+    add: (service: string, label: string): Promise<{ error: string | null; id: string | null; providers: ProviderView[] }> => ipcRenderer.invoke('accounts:add', service, label),
+    rename: (pid: string, label: string): Promise<{ error: string | null; providers: ProviderView[] }> => ipcRenderer.invoke('accounts:rename', pid, label),
+    remove: (pid: string): Promise<{ error: string | null; providers: ProviderView[] }> => ipcRenderer.invoke('accounts:remove', pid),
+  },
   setProviderKey: (pid: string, key: string | null): Promise<ProviderView[]> => ipcRenderer.invoke('providers:setKey', pid, key),
   /** A newer model on an agent or server (electron/newmodels.ts): switch to it, close its note, or read every list now. */
   switchModel: (pid: string, id: string): Promise<Settings> => ipcRenderer.invoke('models:switch', pid, id),

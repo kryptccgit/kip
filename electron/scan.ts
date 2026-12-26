@@ -851,6 +851,11 @@ export function findStart(keys: string[]): { ok: boolean; error?: string } {
       // Claude models run at the effort Auto gives everyday work.
       const effort = store.provider(t.provider)?.kind === 'claude' && route.cfg().autoEffort ? route.cfg().effort.normal : undefined;
       add(m, await arm(t.provider, t.model, { id: m.key, label: m.label, ...(preset ? { preset } : {}), ...(effort ? { effort } : {}), auto: false }, tasks, ''));
+      // One free model out of its allowance says nothing about the others: it is left out, and they get their turn.
+      if (t.provider === 'free' && running?.out) {
+        m.out = running.why;
+        Object.assign(running, { stop: false, out: false, why: undefined });
+      }
     };
     for (const key of f.keys) {
       if (halt()) break;
@@ -858,10 +863,11 @@ export function findStart(keys: string[]): { ok: boolean; error?: string } {
       models.push(m);
       await go(m, EASY);
       // One that fails an easy task is out: the harder ones would only cost more to say so again.
-      if (did(m, easy)) await go(m, HARDER);
+      if (!m.out && did(m, easy)) await go(m, HARDER);
       else if (running) running.total -= HARDER.length;
     }
-    let p = propose(models, easy, all, now);
+    const rank = (): ReturnType<typeof propose> => propose(models.filter((m) => !m.out), easy, all, now);
+    let p = rank();
     for (let first = true; p.confirm && !halt(); first = false) {
       const m = models.find((x) => x.key === p.confirm!.key)!;
       const tasks = ALL.filter((t) => p.confirm!.tasks.includes(t.id));
@@ -870,7 +876,7 @@ export function findStart(keys: string[]): { ok: boolean; error?: string } {
       if (first) running!.total += tasks.length - ALL.length;
       else grow(tasks.length, armCost(t.provider, t.model, usualPreset(t), tasks).tokens);
       await go(m, tasks);
-      p = propose(models, easy, all, now);
+      p = rank();
     }
     if (!models.some((m) => m.runs.length) && !running?.out) return;
     const why = running?.why;

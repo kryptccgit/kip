@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import type { LimitInfo, LimitSourceView } from '../shared/types';
+import * as accounts from './accounts';
 import * as agentpaths from './agentpaths';
 import * as agentprogram from './agentprogram';
 import * as envvars from './envvars';
@@ -118,12 +119,13 @@ function codexLine(file: string): { at: number; primary?: Win; secondary?: Win; 
   return null;
 }
 
-const codex: Source = {
-  id: 'codex',
-  name: 'Codex',
-  what: 'Reads the limits line Codex writes into its own session files after each turn (the .codex folder in your home folder). Those files also hold your Codex conversations; only that line is read, and only its numbers are kept. It is as fresh as Codex’s last turn, here or anywhere else.',
+/** One per account: each keeps its session files in a folder of its own. */
+const codexIn = (id: string, name: string, home: () => string, where: string, fresh: string): Source => ({
+  id,
+  name,
+  what: `Reads the limits line Codex writes into its own session files after each turn (${where}). Those files also hold your Codex conversations; only that line is read, and only its numbers are kept. It is as fresh as ${fresh}.`,
   async read(now) {
-    const files = newestRollouts(path.join(codexHome(), 'sessions'), 6);
+    const files = newestRollouts(path.join(home(), 'sessions'), 6);
     let best: ReturnType<typeof codexLine> = null;
     for (const f of files) {
       const got = codexLine(f);
@@ -142,8 +144,8 @@ const codex: Source = {
       const pct = Math.max(0, Math.min(100, w.used_percent));
       rows.push({
         status: status(pct),
-        type: `agent:codex:${key}`,
-        name: `Codex ${windowName(w.window_minutes)}`,
+        type: `agent:${id}:${key}`,
+        name: `${name} ${windowName(w.window_minutes)}`,
         why: `From Codex’s own session files, as of its last turn${best.plan ? ` (plan: ${best.plan})` : ''}`,
         utilization: pct / 100,
         resetsAt,
@@ -152,7 +154,8 @@ const codex: Source = {
     }
     return rows;
   },
-};
+});
+const codex = codexIn('codex', 'Codex', codexHome, 'the .codex folder in your home folder', 'Codex’s last turn, here or anywhere else');
 
 // ── Services with a key ─────────────────────────────────────────────────────────
 // Each asks the service's own address, with the key the person saved for that service, the question its own pages
@@ -408,16 +411,25 @@ const asksItself = (id: 'kryptcode' | 'opencode', name: string, command: string)
   },
 });
 
-const SOURCES: Source[] = [codex, asksItself('kryptcode', 'Krypt Code', 'krypt'), asksItself('opencode', 'OpenCode', 'opencode'), openrouter, deepseek, moonshot, minimax, zai];
+const FIXED: Source[] = [codex, asksItself('kryptcode', 'Krypt Code', 'krypt'), asksItself('opencode', 'OpenCode', 'opencode'), openrouter, deepseek, moonshot, minimax, zai];
+/** Those, and one for each Codex account the person added (accounts.ts). */
+function sources(): Source[] {
+  const added = store.providers().flatMap((p) => {
+    const home = accounts.homeOf(p);
+    return home ? [codexIn(p.id, p.name, () => home, 'this account’s own folder', 'this account’s last turn here')] : [];
+  });
+  return added.length ? [...FIXED, ...added] : FIXED;
+}
 
 const on = (id: string): boolean => !!store.provider(id)?.enabled && !(store.settings().agentLimitsOff ?? []).includes(id);
 /** For Settings: every source and whether it is on. */
-export const list = (): LimitSourceView[] => SOURCES.map((s) => ({ id: s.id, name: s.name, what: s.what, on: !(store.settings().agentLimitsOff ?? []).includes(s.id) }));
+export const list = (): LimitSourceView[] => sources().map((s) => ({ id: s.id, name: s.name, what: s.what, on: !(store.settings().agentLimitsOff ?? []).includes(s.id) }));
 const of = (id: string) => (r: LimitInfo): boolean => (r.type ?? '').startsWith(`agent:${id}:`);
 /** Turn one on or off. From the window only (main.ts limits:setSource). */
 export function set(id: string, yes: boolean): LimitSourceView[] {
-  if (!SOURCES.some((s) => s.id === id)) return list();
-  const off = (store.settings().agentLimitsOff ?? []).filter((x) => x !== id && SOURCES.some((s) => s.id === x));
+  const all = sources();
+  if (!all.some((s) => s.id === id)) return list();
+  const off = (store.settings().agentLimitsOff ?? []).filter((x) => x !== id && all.some((s) => s.id === x));
   store.saveSettings({ agentLimitsOff: yes ? off : [...off, id] });
   readAt.delete(id);
   switched++;
@@ -445,12 +457,12 @@ export function resetOf(pid: string, now = Date.now(), from = rows(now)): number
 const soon = new Map<string, Promise<void>>();
 /** The same after a fresh read of that one source, for a turn that was just refused. Codex writes its line as the turn ends, so an empty answer is read once more. */
 export async function resetSoon(pid: string, maxMs = 2500): Promise<number | null> {
-  const s = SOURCES.find((x) => x.id === pid);
+  const s = sources().find((x) => x.id === pid);
   if (!s || !on(pid)) return null;
   const read = async (): Promise<void> => {
     const got = await s.read(Date.now());
     readAt.set(pid, Date.now());
-    if (on(pid)) cache = SOURCES.flatMap((x) => (x === s ? got : cache.filter(of(x.id))));
+    if (on(pid)) cache = sources().flatMap((x) => (x.id === pid ? got : cache.filter(of(x.id))));
   };
   const look = async (): Promise<void> => {
     await read();
@@ -480,7 +492,7 @@ export function refresh(pressed = false): Promise<boolean> {
   reading ??= (async () => {
     const now = Date.now();
     const next: LimitInfo[] = [];
-    for (const s of SOURCES) {
+    for (const s of sources()) {
       if (!on(s.id)) continue;
       const kept = cache.filter(of(s.id));
       // Not due yet: what it showed stands, with its age.
@@ -498,7 +510,7 @@ export function refresh(pressed = false): Promise<boolean> {
     }
     const key = (l: LimitInfo[]): string => l.map((r) => `${r.type}|${r.status}|${r.utilization}|${r.value}|${r.used?.month}|${r.resetsAt}|${r.at}`).join(';');
     // A source switched off while this read was going keeps none of its rows.
-    const shown = next.filter((r) => SOURCES.some((s) => on(s.id) && of(s.id)(r)));
+    const shown = next.filter((r) => sources().some((s) => on(s.id) && of(s.id)(r)));
     const changed = key(shown) !== key(cache);
     cache = shown;
     return changed;

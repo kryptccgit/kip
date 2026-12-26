@@ -159,9 +159,13 @@ function useSnoozeClock(threads: ThreadMeta[]): number {
   return tick;
 }
 
-/** A thread's own menu: snooze it, move it to a folder of its project, mark it read or unread. */
+/** A thread's own menu: move it to a folder of its project, mark it read or unread, snooze it, archive it. The two that take it out of sight are last, and a snooze is two presses: they were hit by accident. */
 function ThreadMenu({ t, folders, onScreen, onClose }: { t: ThreadMeta; folders: string[]; /** It is the thread on screen: it can't be unread. */ onScreen: boolean; onClose: () => void }) {
   const [name, setName] = useState('');
+  const [times, setTimes] = useState(false);
+  // The menu may move up as the times open: a second click of a double click must not land on one, or on Archive.
+  const openedAt = useRef(0);
+  const settled = (): boolean => Date.now() - openedAt.current > 400;
   const organise = (patch: ThreadOrganise): void => {
     onClose();
     void window.krypt.organise(t.id, patch);
@@ -192,20 +196,7 @@ function ThreadMenu({ t, folders, onScreen, onClose }: { t: ThreadMeta; folders:
           <Columns2 className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> Open beside the thread on screen
         </button>
       )}
-      <div className={cls(MENU_HEAD, !onScreen && 'mt-1 border-t border-white/[0.06] pt-2')}>Snooze</div>
-      {isSnoozed(t) && (
-        <button onClick={() => organise({ snoozeUntil: null })} className={MENU_ITEM}>
-          <AlarmClockOff className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> Wake it now
-          <span className="ml-auto shrink-0 font-mono text-[10px] text-white/35">due {wakesAt(t.snoozeUntil!)}</span>
-        </button>
-      )}
-      {snoozeChoices().map((c) => (
-        <button key={c.id} onClick={() => snooze(c.until)} className={MENU_ITEM}>
-          <AlarmClock className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> {c.label}
-          <span className="ml-auto shrink-0 font-mono text-[10px] text-white/35">{wakesAt(c.until)}</span>
-        </button>
-      ))}
-      <div className={cls(MENU_HEAD, 'mt-1 border-t border-white/[0.06] pt-2')}>Move to folder</div>
+      <div className={cls(MENU_HEAD, !onScreen && 'mt-1 border-t border-white/[0.06] pt-2')}>Move to folder</div>
       <button onClick={() => organise({ folder: null })} className={MENU_ITEM}>
         <span className="h-3.5 w-3.5 shrink-0" /> No folder {!t.folder && tick}
       </button>
@@ -233,6 +224,28 @@ function ThreadMenu({ t, folders, onScreen, onClose }: { t: ThreadMeta; folders:
           </button>
         </div>
       )}
+      <div className="mt-1 border-t border-white/[0.06] pt-1">
+        {isSnoozed(t) && (
+          <button onClick={() => organise({ snoozeUntil: null })} className={MENU_ITEM}>
+            <AlarmClockOff className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> Wake it now
+            <span className="ml-auto shrink-0 font-mono text-[10px] text-white/35">due {wakesAt(t.snoozeUntil!)}</span>
+          </button>
+        )}
+        <button aria-expanded={times} onClick={() => settled() && ((openedAt.current = Date.now()), setTimes(!times))} className={MENU_ITEM}>
+          <AlarmClock className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> Snooze
+          {times ? <ChevronDown className="ml-auto h-3 w-3 shrink-0 text-white/45" /> : <ChevronRight className="ml-auto h-3 w-3 shrink-0 text-white/45" />}
+        </button>
+        {times &&
+          snoozeChoices().map((c) => (
+            <button key={c.id} onClick={() => settled() && snooze(c.until)} className={MENU_ITEM}>
+              <span className="h-3.5 w-3.5 shrink-0" /> {c.label}
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-white/35">{wakesAt(c.until)}</span>
+            </button>
+          ))}
+        <button onClick={() => settled() && (onClose(), void useApp.getState().settleThread(t.id))} className={MENU_ITEM} title="Done with it: out of the list, its worktree cleaned up. A new message brings it back.">
+          <Archive className="h-3.5 w-3.5 shrink-0 text-krypt-muted" /> Archive
+        </button>
+      </div>
     </>
   );
 }
@@ -280,20 +293,13 @@ const ThreadRow = memo(function ThreadRow({ t, on, busy, asks, when, menu, setMe
             {t.pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
           </button>
           <button
-            onClick={(e) => { e.stopPropagation(); void useApp.getState().settleThread(t.id); }}
-            title="Settle: done with it. Out of the list, its worktree cleaned up. A new message brings it back."
-            className={cls('hidden shrink-0 rounded p-0.5 text-white/40 hover:text-emerald-300 group-hover/t:block', ASKING)}
-          >
-            <Archive className="h-3 w-3" />
-          </button>
-          <button
             data-menu-anchor
             onClick={(e) => {
               e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
               setMenu((m) => (m?.tid === t.id ? null : { tid: t.id, rect }));
             }}
-            title="Snooze, move to a folder"
+            title="Archive, snooze, move to a folder"
             className={cls('shrink-0 rounded p-0.5 text-white/40 hover:text-white group-hover/t:block', menu ? 'block text-white' : 'hidden', ASKING)}
           >
             <MoreHorizontal className="h-3 w-3" />
@@ -795,7 +801,7 @@ function SideContent() {
                       ))}
                     {settled.length > 0 && (
                       <button onClick={() => setShowSettled((v) => ({ ...v, [p.id]: !v[p.id] }))} className="flex w-full items-center gap-1.5 px-2.5 py-1 text-left text-[11px] text-white/35 hover:text-white/70">
-                        {showSettled[p.id] ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />} Settled · {settled.length}
+                        {showSettled[p.id] ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />} Archived · {settled.length}
                       </button>
                     )}
                     {showSettled[p.id] &&

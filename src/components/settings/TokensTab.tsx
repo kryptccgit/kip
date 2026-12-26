@@ -104,7 +104,7 @@ export function TokensTab() {
 
       <Heading note="Every request on Claude, free models and model servers carries the built-in engine's tool definitions and skill list before the conversation. Agents like Codex and Gemini CLI carry their own. The cache bills them at a tenth or less, but they still count against your plan on every step. Changes apply when a thread's session next starts.">Tools and skills</Heading>
       <div className="divide-y divide-white/[0.06]">
-        <Row label="Leave out unused tools" hint="The engine's Workflow, ScheduleWakeup, ReportFindings and ListAgents do nothing useful in this app. About 4,700 tokens a request.">
+        <Row label="Leave out unused tools" hint="The engine's Workflow, ScheduleWakeup, ReportFindings and ListAgents do nothing useful in this app. A thread with Ultracode on keeps Workflow. About 4,700 tokens a request.">
           <Toggle on={settings.leanTools !== false} onChange={(v) => void save({ leanTools: v })} />
         </Row>
         {win && (

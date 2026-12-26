@@ -37,7 +37,7 @@ export const KIP_SETTINGS: KipSetting[] = [
   general('defaultEffort', 'Effort', 'high', ['low', 'medium', 'high', 'xhigh', 'max']),
   general('followUp', 'Messages while it works', 'queue', ['queue', 'steer']),
   general('aiTitles', 'Name threads with the text model', true),
-  general('autoSettleDays', 'Settle idle threads', 7, { any: [0, 3, 7, 14, 30] }, 'days, 0 never'),
+  general('autoSettleDays', 'Archive idle threads', 7, { any: [0, 3, 7, 14, 30] }, 'days, 0 never'),
   general('boardDays', 'Days the board looks back', 3, { any: [1, 3, 7, 30] }),
   general('goalTurns', 'Turns a goal may take', 5, [1, 20]),
   general('resumeAtReset', 'Carry on when a limit resets', false),

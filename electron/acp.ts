@@ -20,8 +20,10 @@ import type {
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
 import { asksLine, commandOver, modeName, modeRank, pairMode, savedMode } from '../shared/agentmodes';
+import { isCodex } from '../shared/agentTiers';
 import { REPEATED, agentError, appToolOf, callSign, fileTitle } from '../shared/apptools';
 import { KIP, MODES, type AgentState, type ApprovalRule, type Attachment, type Decision, type Item, type PermissionMode, type ProviderConfig, type ThreadMeta } from '../shared/types';
+import { aboutPaying, isNotice, knownNotice, noticeKey } from '../shared/adreply';
 import { QUOTA_RE } from '../shared/outage';
 import { templateBlock } from '../shared/templates';
 import * as attachments from './attachments';
@@ -449,6 +451,7 @@ function launchOf(prov: ProviderConfig): string[] {
 function missingHint(prov: ProviderConfig, where: string, said = ''): string {
   if (tooOld(prov.id, prov.command, said)) return `\nThis computer has an older Antigravity CLI. Kip Agent needs 1.5.0 or newer (November 2026). Google's installer skips a computer that already has one, so delete the old file first${agentpaths.installed(prov.id) ? ` (${agentpaths.installed(prov.id)})` : ''}, then install it again from antigravity.google/docs/install and send your message again.`;
   const own = agentprogram.state(agentprogram.needs(prov.id, prov.command));
+  if (!own.offered && prov.command && !path.isAbsolute(prov.command) && !onPath(prov.command) && !agentpaths.installed(prov.id)) return `\n${prov.name}'s program (${prov.command}) is not on this computer.${prov.setup ? ` ${prov.setup}` : ''}`;
   if (!own.offered || own.installed) return '';
   if (prov.command === 'npx') return own.missing ? `\n${prov.name} needs Node.js, which is not on this computer. Press Get Node.js ${where}: Kip Agent keeps its own copy.` : '';
   return `\nIf ${own.name} is not on this computer, press Get ${own.name} ${where}.`;
@@ -643,8 +646,13 @@ function shellOf(input: Record<string, unknown>): { tool: 'Bash' | 'PowerShell';
   return { tool: /^(powershell|pwsh)(\.exe)?$/.test(exe) ? 'PowerShell' : 'Bash', script };
 }
 
+/** From this try on, an agent retrying the same model is moved to a backup, or waits (runner.ts). */
+const TIRED_AT = 4;
+
 /** This long with nothing at all from an agent, and the thread says so. */
 const QUIET_MS = 60_000;
+/** This long, and a free model that never began to answer is given up on, also when that only means waiting. */
+const SILENT_MS = 5 * 60_000;
 /**
  * An agent that says nothing. OpenCode 1.19.6 with its free use gone retries for good and tells its client nothing (the
  * reason is only in its own log, real run 2026-12-22): four minutes of an empty thread. A free model that never began to
@@ -652,22 +660,29 @@ const QUIET_MS = 60_000;
  */
 function watchQuiet(s: AcpSession): NodeJS.Timeout {
   let told = 0;
+  let gaveUp = 0;
   return setInterval(() => {
     const tid = s.threadId;
     const last = s.heard || s.turnStart;
-    if (!s.running || s.interrupted || s.limitCut || s.pending.size || Date.now() - last < QUIET_MS || told === last) return;
+    if (!s.running || s.interrupted || s.limitCut || s.pending.size || Date.now() - last < QUIET_MS) return;
+    // After a minute only another free model is a reason to cut a slow one off; a backup or a wait takes longer silence.
+    const long = Date.now() - last >= SILENT_MS;
+    if (told === last && (!long || gaveUp === last)) return;
+    const first = told !== last;
     if (store.items(tid).some((i) => i.kind === 'tool' && i.status === 'running')) return;
     told = last;
+    if (long) gaveUp = last;
     const meta = store.thread(tid);
     const free = !!meta && freerotate.isFree(meta.provider ?? '', freerotate.liveModel(meta));
     // Worded as a free limit, which it nearly always is: a second one soon after rests all of this agent's free models.
-    const said = 'rate limited: no answer for a minute (free usage limit)';
-    if (free && !s.heard && retryHandler?.(tid, said)) {
+    const said = `rate limited: no answer for ${long ? 'five minutes' : 'a minute'} (free usage limit)`;
+    if (free && !s.heard && retryHandler?.(tid, said, long)) {
       s.limitCut = said;
       void s.agent?.notify('session/cancel', { sessionId: s.sessionId! }).catch(() => undefined);
       void endOrClose(s);
       return;
     }
+    if (!first) return;
     const name = store.provider(meta?.provider ?? '')?.name ?? 'The agent';
     bus.notice(tid, 'warn', `${name} has said nothing for a minute. ${free ? 'Its free use may be used up for now, or its service is busy.' : 'Its service may be busy, or your plan may be at its limit.'} You can wait, or press Stop and pick another AI in the model menu.`);
   }, 5000);
@@ -734,11 +749,16 @@ function onUpdate(s: AcpSession, n: SessionNotification): void {
       // the turn is cut here and moved on (freerotate.ts). Elsewhere OpenCode goes on retrying as before.
       const retry = (u as { _meta?: Record<string, unknown> })._meta?.['opencode/retry'] as { attempt?: number; error?: { type?: string; message?: string; status?: number } } | null | undefined;
       const err = retry?.error;
-      if (retry && err && s.running && !s.limitCut && !s.interrupted && (err.status === 429 || /rate.?limit|quota|usage limit|too many/i.test(`${err.type ?? ''} ${err.message ?? ''}`))) {
-        const said = `rate limited: ${String(err.message ?? err.type ?? 'too many requests').slice(0, 200)}`;
-        if (retryHandler?.(tid, said)) {
+      const words = `${err?.type ?? ''} ${err?.message ?? ''}`;
+      const limited = err?.status === 429 || /rate.?limit|quota|usage limit|too many/i.test(words);
+      // A few tries in, a service that is down or overloaded is no better than a limit.
+      const tired = (retry?.attempt ?? 0) >= TIRED_AT;
+      const down = tired && ((err?.status ?? 0) >= 500 || /overloaded|unavailable|server.?error/i.test(words));
+      if (retry && err && s.running && !s.limitCut && !s.interrupted && (limited || down)) {
+        const said = `${limited ? 'rate limited' : 'overloaded'}: ${String(err.message ?? err.type ?? 'too many requests').slice(0, 200)}`;
+        if (retryHandler?.(tid, said, tired)) {
           s.limitCut = said;
-          for (const resolve of s.pending.values()) resolve({ kind: 'approval', allow: false, message: 'Moved to another free model.' });
+          for (const resolve of s.pending.values()) resolve({ kind: 'approval', allow: false, message: 'The service refused, so this turn was ended.' });
           void s.agent?.notify('session/cancel', { sessionId: s.sessionId! }).catch(() => undefined);
           void endOrClose(s);
         }
@@ -1014,7 +1034,7 @@ async function signIn(s: AcpSession, agentName: string, again = false): Promise<
   let going: Promise<{ error?: string }> | null = null;
   const authenticate = (methodId: string): Promise<{ error?: string }> => {
     // Codex takes the key with the request: one in its environment alone does not sign it in, and one saved since it started is not there.
-    const key = prov?.id === 'codex' && methodId === 'api-key' ? providers.keyOf('codex') : undefined;
+    const key = prov && isCodex(prov) && methodId === 'api-key' ? providers.keyOf(prov.id) : undefined;
     return s.agent!.request('authenticate', { methodId, ...(key ? { _meta: { 'api-key': { apiKey: key } } } : {}) }).then(
       () => {
         // It holds the new key now: no need for a new process.
@@ -1049,7 +1069,7 @@ async function signIn(s: AcpSession, agentName: string, again = false): Promise<
     if (d.methodId === '__retry') {
       // Only a key saved just now, or when signing in some other way did not help: the key replaces a plan's sign-in
       // in Codex itself, and one saved long ago must not do that to somebody who just signed in to their plan.
-      if (prov?.id === 'codex' && providers.keyOf('codex') && s.authMethods.some((m) => m.id === 'api-key') && (again || rekeyed(s))) {
+      if (prov && isCodex(prov) && providers.keyOf(prov.id) && s.authMethods.some((m) => m.id === 'api-key') && (again || rekeyed(s))) {
         going = authenticate('api-key');
         continue;
       }
@@ -1062,7 +1082,7 @@ async function signIn(s: AcpSession, agentName: string, again = false): Promise<
       // The agent signs in inside a terminal: open one running it with the method's arguments.
       const t = method as { args?: string[]; env?: Record<string, string> };
       const argv = [...launchOf(prov), ...(t.args ?? [])].filter(Boolean);
-      if (await openTerminal(argv, { ...envOf(prov), ...(t.env ?? {}) }, { ...(prov.command === 'npx' && agentprogram.ownNode() ? { PATH: envOf(prov).PATH } : {}), ...(prov.env ?? {}), ...(t.env ?? {}) }, store.project(meta!.projectId)?.path)) {
+      if (await openTerminal(argv, { ...envOf(prov), ...(t.env ?? {}) }, { ...(prov.command === 'npx' && agentprogram.ownNode() ? { PATH: envOf(prov).PATH } : {}), ...providers.ownEnv(prov), ...(t.env ?? {}) }, store.project(meta!.projectId)?.path)) {
         bus.notice(tid, 'info', 'Finish signing in in the terminal window, then press "I signed in".');
       } else {
         bus.notice(tid, 'error', `Could not open a terminal window. Run this in a terminal in the project folder, then press "I signed in":\n${argv.map(process.platform === 'win32' ? quoteWin : quoteSh).join(' ')}`);
@@ -1572,12 +1592,36 @@ function promptOf(s: AcpSession, text: string, files: Attachment[]): ContentBloc
 type QuotaHandler = (tid: string, error: string, stopped: () => boolean) => Promise<boolean> | boolean;
 let quotaHandler: QuotaHandler | null = null;
 /** May a turn the agent is retrying on a rate limit be cut and moved on? (runner.ts: free rotation has somewhere to go.) */
-let retryHandler: ((tid: string, error: string) => boolean) | null = null;
-export function onRetry(fn: (tid: string, error: string) => boolean): void {
+let retryHandler: ((tid: string, error: string, tired: boolean) => boolean) | null = null;
+/** `tired`: it has tried a few times, so a backup or waiting is better than going on. */
+export function onRetry(fn: (tid: string, error: string, tired: boolean) => boolean): void {
   retryHandler = fn;
 }
 export function onQuota(fn: QuotaHandler): void {
   quotaHandler = fn;
+}
+
+/** Let through once because the conversation is about such things itself: the same words again from that agent are canned. */
+const doubted = new Set<string>();
+
+/** A free model's whole turn was its service's "used up, top up" and no answer (shared/adreply.ts): that text. */
+function cannedReply(tid: string): string | null {
+  const meta = store.thread(tid);
+  if (!meta || !freerotate.isFree(meta.provider ?? '', freerotate.liveModel(meta))) return null;
+  const all = store.items(tid);
+  const from = all.map((i) => i.kind).lastIndexOf('user');
+  const turn = all.slice(from + 1);
+  if (from < 0 || turn.some((i) => i.kind === 'tool')) return null;
+  const said = turn.flatMap((i) => (i.kind === 'text' ? [i.text] : [])).join('\n').trim();
+  if (!isNotice(said)) return null;
+  const asked = all.slice(-40).flatMap((i) => (i.kind === 'user' ? [i.text] : i.kind === 'tool' ? [String(i.result ?? '')] : [])).join('\n');
+  const key = `${meta.provider} ${noticeKey(said)}`;
+  if (!knownNotice(said) && aboutPaying(asked) && !doubted.has(key)) {
+    if (doubted.size > 200) doubted.clear();
+    doubted.add(key);
+    return null;
+  }
+  return said.replace(/\s+/g, ' ').slice(0, 300);
 }
 
 async function runTurn(s: AcpSession, prompt: ContentBlock[]): Promise<void> {
@@ -1628,6 +1672,8 @@ async function runTurn(s: AcpSession, prompt: ContentBlock[]): Promise<void> {
     });
     // Cut for free rotation: the turn ends as the limit it was.
     if (s.limitCut) throw new Error(s.limitCut);
+    const canned = r.stopReason === 'end_turn' && !s.interrupted ? cannedReply(tid) : null;
+    if (canned) throw new Error(`usage limit: ${canned}`);
     // The result line's id, kept on the turn's usage row: its receipt finds it by it.
     const rid = store.id();
     const spent = spend(turnTokens(r), rid);

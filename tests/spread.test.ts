@@ -75,3 +75,21 @@ test('only ticked AIs, spread, and never one that is out', () => {
   breaker.mark('claude', 'limit', Date.now() + 3600_000);
   assert.equal(spread.pick(), null);
 });
+
+test('accounts of one service: one of them takes part, and none by itself while the other is out', () => {
+  AIS.push({ id: 'codex-0a1b2c3d', name: 'Codex (Work)', kind: 'acp', enabled: true, command: 'codex', accountOf: 'codex' } as (typeof AIS)[number]);
+  breaker.clear('claude');
+  breaker.clear('codex');
+  // Many picks: the ones the tests above made still count for a minute.
+  const three = (): string[] => [...new Set(Array.from({ length: 60 }).map(() => spread.pick()!.provider))].sort();
+  settings = { share: { on: true, ais: ['claude', 'codex', 'codex-0a1b2c3d'] } };
+  assert.deepEqual(three(), ['claude', 'codex']);
+  settings = { share: { on: true, ais: ['claude', 'codex-0a1b2c3d'] } };
+  assert.deepEqual(three(), ['claude', 'codex-0a1b2c3d']);
+  breaker.mark('codex', 'limit', Date.now() + 3600_000);
+  assert.deepEqual(three(), ['claude']);
+  settings = { ...settings, defaultProvider: 'codex-0a1b2c3d' };
+  assert.ok(three().includes('codex-0a1b2c3d'), 'the person put new threads there');
+  breaker.clear('codex');
+  AIS.pop();
+});

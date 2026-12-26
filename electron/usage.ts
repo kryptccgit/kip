@@ -718,7 +718,17 @@ export function csv(days: number, projectName: (pid: string) => string, threadTi
 /** Spend since a time, for Kip's digests. */
 export const spentSince = (at: number): number => load().reduce((sum, r) => (r.at >= at ? sum + (costOf(r) ?? 0) : sum), 0);
 
-/** Spend today and this month (local time), for the spending ceiling. Rows are in time order, so it reads back from the end. */
+/** What running workflows have spent that no turn has counted yet, by thread. In memory only. */
+const ahead = new Map<string, { provider: string; cost: number; /** When it last grew: a workflow that was stopped counts for that day only. */ at: number }>();
+/** Set by runner.ts while a workflow runs, and back to nothing once a result counts it. True: it changed. */
+export function pending(tid: string, provider: string, cost: number): boolean {
+  if ((ahead.get(tid)?.cost ?? 0) === cost) return false;
+  if (cost > 0) ahead.set(tid, { provider, cost, at: Date.now() });
+  else ahead.delete(tid);
+  return true;
+}
+
+/** Spend today and this month (local time), running workflows included, for the spending ceiling. Rows are in time order, so it reads back from the end. */
 export function spent(countClaude = true): { day: number; month: number } {
   const now = new Date();
   const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -733,6 +743,11 @@ export function spent(countClaude = true): { day: number; month: number } {
     const cost = costOf(r) ?? 0;
     month += cost;
     if (r.at >= dayStart) day += cost;
+  }
+  for (const a of ahead.values()) {
+    if (!countClaude && a.provider === 'claude') continue;
+    if (a.at >= dayStart) day += a.cost;
+    if (a.at >= monthStart) month += a.cost;
   }
   return { day, month };
 }

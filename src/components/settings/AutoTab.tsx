@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { DEFAULT_ROUTING, EFFORTS, TIERS, TIER_LABEL, type Effort, type RouteChoice, type RoutingSettings, type Tier } from '@shared/types';
+import { otherAccount } from '@shared/accounts';
 import { builtinEffort, builtinSource, builtinTiers, routable, serviceTiers, untouched } from '@shared/agentTiers';
 import { modelGroups } from '../../lib/models';
 import { autoLabel } from '../../lib/threadPick';
@@ -214,13 +215,14 @@ function ShareRows({ heads }: { heads: ReturnType<typeof headRows> }) {
         <div className="mt-1 max-w-[520px]" role="group" aria-label="AIs that share new work">
           {ais.map((a) => (
             <label key={a.id} className="flex cursor-pointer items-center gap-2.5 rounded-md px-1 py-1.5 text-xs hover:bg-white/[0.03]">
-              <input type="checkbox" className="accent-krypt-purple" checked={share.ais.includes(a.id)} onChange={(e) => void save({ share: { ...share, ais: e.target.checked ? [...share.ais, a.id] : share.ais.filter((x) => x !== a.id) } })} />
+              <input type="checkbox" className="accent-krypt-purple" checked={share.ais.includes(a.id)} onChange={(e) => void save({ share: { ...share, ais: e.target.checked ? [...share.ais.filter((x) => !otherAccount(providers, x, a.id)), a.id] : share.ais.filter((x) => x !== a.id) } })} />
               <span className="min-w-0 flex-1 truncate text-white/85">{a.name}</span>
               <span className="shrink-0 text-white/50">{[KIND[a.kind], heads.find((h) => h.id === a.id)?.said].filter(Boolean).join(', ')}</span>
             </label>
           ))}
           <div className="mt-1 text-[11px] leading-relaxed text-white/45">
             {picked.length < 2 ? 'Tick at least two. Until then everything starts on your default.' : 'The one with the fewest threads at work goes next, then the one with the most left. Nearly full ones wait. One that charges per use is taken only when no other has room.'}
+            {ais.some((a) => ais.some((b) => otherAccount(providers, a.id, b.id))) && ' One account per service: ticking another unticks the first.'}
           </div>
         </div>
       )}

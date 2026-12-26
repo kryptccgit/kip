@@ -1,4 +1,7 @@
+import { otherAccount, othersOf, otherOut } from '../shared/accounts';
 import { markFor, markKey, whyOf, type Mark, type OutWhy } from '../shared/out';
+import type { ProviderConfig } from '../shared/types';
+import * as accounts from './accounts';
 import * as store from './store';
 
 // Out-of-credit breaker: the one memory of what is out. A model server or an
@@ -50,6 +53,27 @@ export function markAt(key: string): Mark | null {
   return m && m.until > Date.now() ? m : null;
 }
 
+/** Two accounts of one service that work may not move between by itself. With the person's switch on (settings.accountSwitch), none are. */
+export const apart = (a: string, b: string): boolean => !store.settings().accountSwitch && otherAccount(store.providers(), a, b);
+
+/** The other accounts of this one's service that a thread may move to by itself at a limit: none unless the person turned that on. */
+export const spares = (pid: string): ProviderConfig[] => (store.settings().accountSwitch ? othersOf(store.providers(), pid).filter((p) => p.enabled && !p.keyRefused && accounts.signedIn(p)) : []);
+
+/** The other account of this one's service that is out, if one is and the person switches by hand. Then no work moves to this one by itself (shared/accounts.ts). */
+export const accountHeld = (pid: string): ProviderConfig | undefined => (store.settings().accountSwitch ? undefined : otherOut(store.providers(), pid, (id) => !!markAt(id)));
+
+/**
+ * Why Kip, a lead or anything else that is not the person may not put work on this AI, or null. `from`: what the work is
+ * on now. The default and Kip's own AI are the person's picks, so work may start there whatever its other account does.
+ */
+export function handOnly(pid: string, from?: string): string | null {
+  const s = store.settings();
+  const name = (id: string): string => store.provider(id)?.name ?? id;
+  if (from && apart(from, pid)) return `${name(from)} and ${name(pid)} are two accounts of one service. Only the user moves work between them, by hand. Use another AI, or let them do it.`;
+  const held = pid === s.defaultProvider || pid === s.kipProvider ? undefined : accountHeld(pid);
+  return held ? `${held.name} is out, and ${name(pid)} is another account of the same service. Only the user switches accounts, by hand. Use another AI, or let them do it.` : null;
+}
+
 const later = (list: Array<Mark | null>): Mark | null => list.reduce((a, b) => (b && (!a || b.until > a.until) ? b : a), null);
 
 /** What keeps this model out, whatever the backups and the setting say: its account's mark or its own, the one that ends last. */
@@ -65,12 +89,15 @@ export function blocked(pid: string, model: string, o: { agents?: boolean } = {}
   // A free model that only rests does not hold work back: free rotation moves on from it.
   const held = later([markAt(pid), model ? markAt(`${pid}::${model}`) : null].filter((m) => !m?.free));
   if (!held) return null;
+  // Its other account takes the work over, also from Kip and automation runs: the same program, held to the same things.
+  if (spares(pid).some((p) => !outOf(p.id, ''))) return null;
   for (const k of store.settings().failover ?? []) {
     const i = k.indexOf('::');
     const bp = i < 0 ? 'claude' : k.slice(0, i);
     const bm = i < 0 ? k : k.slice(i + 2);
     const p = store.provider(bp);
-    if (!p?.enabled || outOf(bp, bm)) continue;
+    // Not a way out: another account of what ran out, or of anything that is out (runner.ts nextBackup).
+    if (!p?.enabled || outOf(bp, bm) || apart(pid, bp) || accountHeld(bp)) continue;
     // An agent that ran out is out whatever its model (runner.ts nextBackup).
     if (p.kind === 'acp' ? o.agents && bp !== pid : bm) return null;
   }

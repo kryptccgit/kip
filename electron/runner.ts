@@ -16,6 +16,7 @@ import type {
 import { claudeLabel, DEFAULT_CLAUDE, firstModel, DEFAULT_SANDBOX, KIP, MODELS, TIER_LABEL, type BackgroundTask, type ClaudeAccount, type ConnectorStatus, type Decision, type Item, type MoveChoice, type OutgoingAttachment, type PermissionMode, type QuestionSpec, type Tally, type ProviderConfig, type ThreadMeta } from '../shared/types';
 import { templateBlock } from '../shared/templates';
 import * as tune from '../shared/tune';
+import { otherAccount } from '../shared/accounts';
 import { MAX_WAIT_MS, pickBackup, waitFor } from '../shared/backups';
 import { scopeOf, whyOf, type OutWhy } from '../shared/out';
 import { ranOut } from '../shared/outage';
@@ -80,6 +81,9 @@ import * as route from './route';
 import * as store from './store';
 import { testEnv } from './testenv';
 import * as envvars from './envvars';
+import * as ultra from './ultra';
+import { ultraBar, ultraOn } from '../shared/ultra';
+import { FlowMeter } from './flowcost';
 import * as safeguard from './safeguard';
 import * as agentpaths from './agentpaths';
 import * as agentmodels from './agentmodels';
@@ -175,6 +179,14 @@ class Session {
   idleAt?: number;
   /** Background shells, subagents and monitors still alive in this session (Claude Code's own count). */
   background = 0;
+  /** The workflows among them (Ultracode). Their agents send no messages, so nothing else says the thread is at work. */
+  workflows = 0;
+  /** What they have spent and no result has said yet, for the spending ceiling. */
+  meter: { of: string; m: FlowMeter; timer: ReturnType<typeof setInterval> | null; told: boolean } | null = null;
+  /** When a result last counted this session's use. */
+  countedAt = Date.now();
+  /** The turn's reply ended and its workflow goes on: still the same turn, until Claude has answered to what came back. */
+  held: ultra.Held | null = null;
   /** Output speed: when the current call's first block started, and this turn's totals so far (main thread only). */
   msgStart?: number;
   turnOut = 0;
@@ -257,7 +269,8 @@ function spawnFor(tid: string, onLine?: (line: string) => void) {
     child.stderr?.on('data', (chunk: string) => {
       for (const line of chunk.split(/\r?\n/))
         if (line.trim()) {
-          bus.log('warn', `[claude] ${line.trimEnd()}`);
+          // Said at every turn of a model that is not Claude, 300 lines in one user's report: it hides what matters.
+          if (!line.includes('[claude-code:unrecognized_model]')) bus.log('warn', `[claude] ${line.trimEnd()}`);
           onLine?.(line);
         }
     });
@@ -471,6 +484,81 @@ function cutOff(tid: string): void {
   for (const it of store.items(tid)) if (it.kind === 'tool' && it.status === 'running') emitItem(tid, { ...it, status: 'error', result: it.result ?? 'Stopped.' });
 }
 
+/** The turn's one result line. Whoever waits on the turn hears of it here (bus.item). */
+function resultLine(s: Session, r: ultra.Held): void {
+  emitItem(s.threadId, {
+    kind: 'result',
+    id: r.rid,
+    ok: r.ok,
+    costUsd: r.cost,
+    provider: s.provider,
+    durationMs: r.ms,
+    turns: r.turns,
+    error: r.error,
+    ...(r.ok && s.turnMs > 0 ? { tps: Math.round(s.turnOut / (s.turnMs / 1000)) } : {}),
+    forkPoint: s.lastAssistant ?? undefined,
+  });
+}
+
+const METER_MS = 5_000;
+/**
+ * While a workflow runs, what it has spent so far counts towards the spending ceiling (flowcost.ts). At the ceiling: said
+ * once in a thread somebody is watching, and the turn goes on; with nobody watching, it stops. A stopped one's spend
+ * stays counted until a result says it.
+ */
+function meterFlows(s: Session): void {
+  const tid = s.threadId;
+  const sid = store.thread(tid)?.sessionId;
+  if (!s.workflows || s.closed || !sid) {
+    if (s.meter?.timer) {
+      clearInterval(s.meter.timer);
+      s.meter.timer = null;
+      s.meter.told = false;
+    }
+    return;
+  }
+  if (s.meter?.of !== sid) {
+    if (s.meter?.timer) clearInterval(s.meter.timer);
+    s.meter = { of: sid, m: new FlowMeter(claudeHome(), sid), timer: null, told: false };
+  }
+  const meter = s.meter;
+  if (meter.timer) return;
+  const look = (): void => {
+    if (s.closed || !s.workflows) return meterFlows(s);
+    try {
+      meter.m.read();
+    } catch (e) {
+      bus.log('warn', `reading a workflow's use: ${(e as Error).message}`);
+    }
+    if (!usage.pending(tid, s.provider, meter.m.cost(s.countedAt, (model) => prices.of(s.provider, model)))) return;
+    spending();
+    const why = meter.told ? null : capped();
+    if (!why) return;
+    meter.told = true;
+    if (!nobodyThere(tid)) return notice(tid, 'warn', `${why} The workflow in this thread goes on: press Stop to end it.`);
+    notice(tid, 'warn', `Stopped the workflow: nobody is watching this thread. ${why}`);
+    void interrupt(tid).catch((e) => bus.log('warn', `stopping a workflow: ${(e as Error).message}`));
+  };
+  meter.timer = setInterval(look, METER_MS);
+  meter.timer.unref?.();
+}
+
+/** Claude Code wakes Claude with what a workflow brought back. When it does not (stopped from the background panel), the turn ends here. */
+const WAKE_MS = 2_500;
+function wakeOrEnd(s: Session): void {
+  const h = s.held;
+  if (!h || s.workflows || s.mainOpen) return;
+  setTimeout(() => {
+    if (s.closed || s.held !== h || s.workflows || s.mainOpen) return;
+    s.held = null;
+    resultLine(s, ultra.tally(h, { rid: h.rid, ok: h.ok, error: h.error, cost: 0, ms: 0, turns: 0 }));
+    s.turnOut = 0;
+    s.turnMs = 0;
+    cutOff(s.threadId);
+    setRunning(s, false);
+  }, WAKE_MS).unref?.();
+}
+
 function handle(s: Session, msg: SDKMessage): void {
   const tid = s.threadId;
   const meta = store.thread(tid);
@@ -635,7 +723,7 @@ function handle(s: Session, msg: SDKMessage): void {
       const ok = msg.subtype === 'success' && !msg.is_error;
       // A turn the user stopped ends as an execution error with an internal diagnostic: the "Stopped." notice says it better.
       // The result line's id, kept on the turn's usage rows: its receipt finds them by it.
-      const rid = store.id();
+      const rid = s.held?.rid ?? store.id();
       const cost = countTurn(s, meta, msg, rid);
       // Ended by the app because its server refused it (giveUp): that failed, nobody stopped it.
       const fault = ok ? null : s.fault;
@@ -678,6 +766,16 @@ function handle(s: Session, msg: SDKMessage): void {
       for (const it of left) emitItem(tid, { ...it, checkpoint: undefined });
       // Another turn follows without a new message (one sent while this ran): still running. Not on a model that ran out: failover reopens the session.
       const more = queued > 0 && !s.dropQueued && !backup && !lost;
+      // The reply ended and a workflow it started goes on: the turn is not over, so nothing is told that it is (a goal, the
+      // checks, the queue, the idle timer). Not once the model ran out or the budget is spent: the workflow ends with it.
+      const flows = s.workflows > 0 && !stopped && !backup && !lost && !s.dropQueued;
+      const hold = flows && !outOf && !fault && msg.subtype !== 'error_max_budget_usd';
+      const whole = ultra.tally(s.held, { rid, ok, error, cost, ms: msg.duration_ms, turns: msg.num_turns });
+      s.held = hold ? whole : null;
+      if (flows && !hold) {
+        notice(tid, 'info', 'The workflow this turn had started stopped with it.');
+        void s.q?.interrupt().catch((e) => bus.log('warn', `stopping a workflow: ${(e as Error).message}`));
+      }
       if (ok) {
         tried.delete(tid);
         lostTried.delete(tid);
@@ -688,22 +786,12 @@ function handle(s: Session, msg: SDKMessage): void {
       if (outOf && !backup) outOfQuota(tid, s.provider, meta.model, outOf, resetsAt, limitType);
       if (s.quotaNote && !backup && !store.thread(tid)?.wait) notice(tid, 'error', s.quotaNote);
       s.quotaNote = null;
-      if (!backup && !stopped && !lost) {
-        emitItem(tid, {
-          kind: 'result',
-          id: rid,
-          ok,
-          costUsd: cost,
-          provider: s.provider,
-          durationMs: msg.duration_ms,
-          turns: msg.num_turns,
-          error,
-          ...(ok && s.turnMs > 0 ? { tps: Math.round(s.turnOut / (s.turnMs / 1000)) } : {}),
-          forkPoint: s.lastAssistant ?? undefined,
-        });
-      } else if (stopped && !guard.atLimit(tid)) bus.ended(tid, 'stopped');
-      s.turnOut = 0;
-      s.turnMs = 0;
+      if (!hold && !backup && !stopped && !lost) resultLine(s, whole);
+      else if (stopped && !guard.atLimit(tid)) bus.ended(tid, 'stopped');
+      if (!hold) {
+        s.turnOut = 0;
+        s.turnMs = 0;
+      }
       void contextAfter(s);
       if (ok) {
         breaker.clear(s.provider, meta.model);
@@ -715,7 +803,7 @@ function handle(s: Session, msg: SDKMessage): void {
       s.openStreamed.clear();
       if (!more) {
         s.mainOpen = false;
-        setRunning(s, false);
+        if (!hold) setRunning(s, false);
       }
       if (s.dropQueued) {
         s.dropQueued = false;
@@ -756,6 +844,9 @@ function handle(s: Session, msg: SDKMessage): void {
       else if (msg.subtype === 'background_tasks_changed') {
         const live = msg.tasks.filter((t) => !t.ambient);
         s.background = live.length;
+        s.workflows = live.filter((t) => t.task_type === 'local_workflow').length;
+        meterFlows(s);
+        wakeOrEnd(s);
         setTasks(tid, live.map((t) => ({ id: t.task_id, type: t.task_type, description: String(t.description ?? '').slice(0, 300), ...(t.subagent_type ? { agent: t.subagent_type } : {}) })));
         // A restart that waited for this work: now.
         if (s.restartWhenIdle && !s.running && s.background === 0 && !starting.has(tid) && !holds.has(tid)) closeSession(tid);
@@ -1054,11 +1145,14 @@ function movable(tid: string): MoveChoice[] {
   if (!meta?.wait || meta.wait.moved || meta.scan || meta.compare) return [];
   const cur = onNow(meta);
   const hit = [cur, meta.wait.key ?? cur];
+  const been = [...hit, ...(meta.failedOver ? [meta.failedOver.from] : [])].map((k) => splitKey(k).pid);
   const s = store.settings();
   const out: MoveChoice[] = [];
   for (const p of store.providers()) {
     const agent = p.kind === 'acp';
     if (!canStart(p) || (agent && !agentsOkFor(meta))) continue;
+    // Another account of a service that ran out is no offer until the person lets work move between them (settings.accountSwitch).
+    if (been.some((b) => breaker.apart(b, p.id)) || breaker.accountHeld(p.id)) continue;
     // The account that ran out, whatever its model: only a limit on one model leaves its others open.
     const limited = hit.filter((k) => splitKey(k).pid === p.id);
     if (limited.length && (agent || !limited.every((k) => breaker.markAt(k)))) continue;
@@ -1261,13 +1355,23 @@ function handoffText(text: string, fromLabel: string, why: string): string {
   ].join('\n');
 }
 
+/**
+ * Another account of the same service runs the same program: the mode and options picked in this thread are put back there
+ * (acp.ts, savedMode), or a thread held to Ask first would go on in the person's freer default. Nothing for another program.
+ */
+function keptAgent(was: ThreadMeta | undefined, pid: string): ThreadMeta['agent'] {
+  if (!was?.agent || !otherAccount(store.providers(), was.provider ?? 'claude', pid)) return undefined;
+  return { ...was.agent, options: was.agent.options.filter((o) => o.category !== 'model' && o.id !== 'model') };
+}
+
 /** Move a thread to another runtime: the old session is forgotten (it can't be opened there), the provider changes. */
 function handOver(tid: string, pid: string, model: string): void {
+  const agent = keptAgent(store.thread(tid), pid);
   const prov = store.provider(pid);
   if (!prov) throw new Error('That backup is no longer set up.');
   acp.close(tid);
   forgetSession(tid);
-  const m = store.updateThread(tid, { provider: pid, model: prov.kind === 'acp' ? agentmodels.pick(pid, model) : model, agent: undefined, tasks: undefined, commands: undefined, carry: undefined });
+  const m = store.updateThread(tid, { provider: pid, model: prov.kind === 'acp' ? agentmodels.pick(pid, model) : model, agent, tasks: undefined, commands: undefined, carry: undefined });
   if (m) emitMeta(m);
   if (prov.kind === 'acp') acp.warm(tid);
 }
@@ -1303,13 +1407,20 @@ acp.onQuota(async (tid, error, stopped) => {
   return true;
 });
 
-// An agent retrying a rate limit on a free model: cut it when free rotation has another free model to go to.
-acp.onRetry((tid) => {
+// An agent retrying a refusal: cut it when free rotation has another free model to go to. After a few tries (`tired`)
+// also when the person's own backup can take over, or a free thread can wait for the first free model to wake.
+acp.onRetry((tid, error, tired) => {
   const meta = store.thread(tid);
   if (!meta || meta.scan || meta.compare || (nobodyThere(tid) && capped())) return false;
   const done = new Set(tried.get(tid) ?? []);
   done.add(`${meta.provider ?? 'claude'}::${freerotate.liveModel(meta)}`);
-  return !!(freerotate.next(meta, done, agentsOkFor(meta)) ?? freerotate.local(done));
+  const onFree = freerotate.isFree(meta.provider ?? 'claude', freerotate.liveModel(meta));
+  // nextBackup takes a model on this computer only from a free one: no cut that leads nowhere.
+  if (freerotate.next(meta, done, agentsOkFor(meta)) ?? (onFree ? freerotate.local(done) : null)) return true;
+  if (!tired) return false;
+  if (backupOf(meta, done, ranOut(error) ?? 'rate limited')) return true;
+  // The same threads as outOfQuota lets wait.
+  return onFree && store.settings().resumeAtReset !== false && meta.projectId !== KIP && !automations.inRun(tid);
 });
 
 /** Another agent may take this thread over: not Kip (Claude Code only), a side chat or a reviewer (both held to Claude Code), an automation run (an agent is not held to its grants), or a reping's driver (it has no tools here and an agent brings its own). */
@@ -1349,24 +1460,39 @@ function nextBackup(tid: string, why: string, limitType?: string | null): string
       return f;
     }
   }
-  const mine = pickBackup(store.settings().failover, {
+  const mine = backupOf(meta, done, why, limitType);
+  // From a free model with no backup left: one on this computer, which runs out for nobody.
+  const next = mine ?? (onFree ? freerotate.local(done) : null);
+  if (next) done.add(next);
+  return next;
+}
+
+/** The person's own backup this thread could move to now, if any. Marks nothing. */
+function backupOf(meta: ThreadMeta, done: Set<string>, why: string, limitType?: string | null): string | null {
+  const curPid = meta.provider ?? 'claude';
+  const acpNow = isAcp(meta.id);
+  const cur = acpNow ? `${curPid}::` : `${curPid}::${meta.model}`;
+  const agentsOk = agentsOkFor(meta);
+  const live = onNow(meta);
+  const onFree = freerotate.isFree(curPid, freerotate.liveModel(meta));
+  // First the person's other accounts of the same service, where they turned that on: the same program and models.
+  // Not a side chat: it would arrive without the thread it is about, which only its own session holds. It waits.
+  const spare = acpNow && !meta.side ? breaker.spares(curPid).filter(canStart).map((p) => `${p.id}::`) : [];
+  return pickBackup([...spare, ...store.settings().failover], {
+    other: breaker.apart,
     from: cur,
     tried: done,
     accountWide: scopeOf(curPid, splitKey(live).model, whyOf(why), limitType ?? undefined, onFree) === curPid,
     ok: (k) => {
       const { pid, model } = splitKey(k);
       const p = store.provider(pid);
-      if (!p || !p.enabled) return false;
+      if (!p || !p.enabled || breaker.accountHeld(pid) || (meta.failedOver && breaker.apart(splitKey(meta.failedOver.from).pid, pid))) return false;
       // The agent that ran out is out whatever its model.
-      if (p.kind === 'acp') return agentsOk && pid !== curPid;
+      if (p.kind === 'acp') return (agentsOk || spare.includes(k)) && pid !== curPid;
       return !!model;
     },
     out: (k) => outHow(splitKey(k).pid, splitKey(k).model),
   });
-  // From a free model with no backup left: one on this computer, which runs out for nobody.
-  const next = mine ?? (onFree ? freerotate.local(done) : null);
-  if (next) done.add(next);
-  return next;
 }
 
 /** `left`: messages the turn never took. `marked`: what it leaves is known to be out already (it waited). */
@@ -1379,8 +1505,11 @@ async function failover(tid: string, to: string, why: string, o: { resetsAt?: nu
   // Still on a backup from the same outage: it keeps naming the model the thread first left. A later failover names its own.
   // Read now: setProvider below clears it.
   const still = onBackup(meta) ? meta.failedOver : undefined;
-  const { pid, model } = splitKey(to);
+  const { pid, model: named } = splitKey(to);
   const liveFrom = freerotate.liveModel(meta);
+  // The person's other account of the same service: the same model there, when it has it.
+  const twin = pid !== fromPid && otherAccount(store.providers(), fromPid, pid);
+  const model = named || (twin ? liveFrom : '');
   const freeMove = freerotate.isFree(fromPid, liveFrom) && freerotate.isFree(pid, model || 'auto');
   const toOwn = freerotate.isFree(fromPid, liveFrom) && !!store.provider(pid)?.local;
   // Every other thread, Auto and unattended work hear that it is out. A free model only rests, for free rotation.
@@ -1437,6 +1566,8 @@ async function failover(tid: string, to: string, why: string, o: { resetsAt?: nu
       ? `Free rotation: ${label(`${fromPid}::${liveFrom}`)} is out (${why}). Moved to ${label(to)}, also free${across ? ', which was handed the conversation so far as a transcript' : ', with the same conversation'}.`
       : toOwn
       ? `${nobody ? capital(nobody) : `Every free model you have on is resting (${why})`}. Moved to ${label(to)} on this computer, which has no limit${across ? '. It was handed the conversation so far as a transcript' : ''}. Pick a free model again in the model menu when you want one.`
+      : twin
+      ? `${modelLabel(from)} is out (${why}). Moved to ${modelLabel(to)}, your other account, which was handed the conversation so far as a transcript. Earlier messages can't be rewound to or forked from now. ${wayBack}`
       : across
       ? `${modelLabel(from)} is out (${why}). Moved to ${modelLabel(to)}, which was handed the conversation so far as a transcript (it can't open the other agent's session). Earlier messages can't be rewound to or forked from now. ${wayBack}`
       : `${modelLabel(from)} is out (${why}). Moved to ${modelLabel(to)} with the same conversation. ${wayBack}`,
@@ -1472,6 +1603,9 @@ function countTurn(s: Session, meta: ThreadMeta, msg: Extract<SDKMessage, { type
   const total = msg.total_cost_usd || 0;
   // A crash or a startup failure reports zeros: no turn to count, and not totals to count the next one from.
   if (usage.isZero(now, total)) return 0;
+  // The totals hold what the workflows spent up to now.
+  s.countedAt = Date.now();
+  usage.pending(s.threadId, provider, 0);
   const first = !s.counted;
   s.counted = true;
   let cost = 0;
@@ -1803,6 +1937,11 @@ function makePreToolUse(s: Session): HookCallback {
     // Another AI changed this file, or is changing it: this one reads it again first.
     const callId = toolUseID ?? input.tool_use_id;
     const file = name === 'NotebookEdit' ? args.notebook_path : ['Write', 'Edit', 'MultiEdit'].includes(name) ? args.file_path : undefined;
+    // A workflow starts many agents at once: past the spending ceiling, not in a thread nobody is watching.
+    if (name === 'Workflow' && nobodyThere(tid) && capped()) {
+      activity.blocked(tid, name, overview.toolLine({ kind: 'tool', id: '', name, input: args, status: 'running' }), 'spending ceiling');
+      return deny('The spending ceiling is reached and nobody is watching this thread: start no workflow. Finish what you can yourself, or stop and say what is left.');
+    }
     const clashes = typeof file === 'string' && file ? clash.before(tid, [file]) : null;
     if (clashes) return deny(clashes);
     if (name === 'Bash' || name === 'PowerShell') clash.command(tid, callId);
@@ -2059,7 +2198,7 @@ async function fits(s: Session): Promise<boolean> {
 /**
  * Claude Code tools with no use in this app, left out of every session (Settings, General, "Leave out unused tools").
  * Together about 6,000 tokens of definitions on every request. Workflow fans out many agents
- * (the app has teams); ScheduleWakeup belongs to /loop; ReportFindings draws in Claude Code's own UI;
+ * (the app has teams), so it stays only in a thread with Ultracode on (shared/ultra.ts); ScheduleWakeup belongs to /loop; ReportFindings draws in Claude Code's own UI;
  * ListAgents finds other Claude sessions on the machine.
  */
 export const UNUSED_TOOLS = ['Workflow', 'ScheduleWakeup', 'ReportFindings', 'ListAgents'];
@@ -2466,6 +2605,11 @@ let ownSeen: (names: string[]) => void = () => undefined;
 export function useOwnSeen(fn: (names: string[]) => void): void {
   ownSeen = fn;
 }
+/** A running workflow's spend moved: the ceiling's rows in the sidebar do too (main.ts). */
+let spending: () => void = () => undefined;
+export function useSpending(fn: () => void): void {
+  spending = fn;
+}
 /** The person's spending ceiling is reached (main.ts knows): why, in words. */
 let capped: () => string | null = () => null;
 export function useCapped(fn: () => string | null): void {
@@ -2574,6 +2718,8 @@ async function launch(s: Session, meta: ThreadMeta, prov: ReturnType<typeof prov
   // A reping's driver (reping.ts) reads reports and writes briefs: no built-in tools, no tool servers, no helpers.
   // Fixed by the thread's own tag, set when it is made, so its tool list never changes.
   const driver = meta.reping?.role === 'driver';
+  // The person's switch on this thread. Off: the request is what it was without the feature.
+  const ultraNow = ultraOn(meta, prov.kind, automations.inRun(tid));
   s.hubs = new Set(driver || isKip ? [] : HUBS.filter((h) => h.mounted()).map((h) => h.SERVER));
   const appMcp = driver ? {} : {
     ...connectors.forClaude(meta.projectId),
@@ -2671,6 +2817,9 @@ async function launch(s: Session, meta: ThreadMeta, prov: ReturnType<typeof prov
       // The app names its threads itself (runner.small): a title here stops Claude Code from asking the thread's own model for one.
       title: meta.title,
       ...(sandbox ? { sandbox } : {}),
+      // On the command line, where nothing secret goes (see the settings layer below): over stdin needs a newer Claude Code
+      // than the one a person may have picked in Settings.
+      settingsDelivery: 'argv' as const,
       // Effort and thinking display are Claude settings; other servers get Claude Code's defaults for unknown models.
       ...(claude ? { effort: meta.effort, thinking: { type: 'adaptive' as const, display: 'summarized' as const } } : {}),
       // The person's variables for every project go over the computer's own and under everything the app sets for the thread.
@@ -2692,7 +2841,7 @@ async function launch(s: Session, meta: ThreadMeta, prov: ReturnType<typeof prov
       ...(() => {
         const pinned = prov.kind === 'endpoint' ? providers.claudeEnv(prov, meta.model).ANTHROPIC_BASE_URL : undefined;
         // A run of the usage scan keeps no memory: Claude Code would otherwise make a memory folder for the scan's folder in the person's own Claude Code folder, and tell the model about it in every request.
-        const layer = { ...(ownOff.length ? { deniedMcpServers: ownOff.map((serverName) => ({ serverName })) } : {}), ...(pinned ? { env: { ANTHROPIC_BASE_URL: pinned } } : {}), ...(meta.scan ? { autoMemoryEnabled: false } : {}) };
+        const layer = { ...(ownOff.length ? { deniedMcpServers: ownOff.map((serverName) => ({ serverName })) } : {}), ...(pinned ? { env: { ANTHROPIC_BASE_URL: pinned } } : {}), ...(meta.scan ? { autoMemoryEnabled: false } : {}), ...(ultraNow ? ultra.layer(claudeHome(), cwd) : {}) };
         return Object.keys(layer).length ? { settings: layer } : {};
       })(),
       mcpServers: appMcp,
@@ -2707,14 +2856,15 @@ async function launch(s: Session, meta: ThreadMeta, prov: ReturnType<typeof prov
       // Lean tools: Claude Code tools this app has no use for stay out of every request.
       ...(() => {
         const off = [
-          ...(set.leanTools !== false ? UNUSED_TOOLS : []),
+          ...(set.leanTools !== false ? UNUSED_TOOLS.filter((n) => !(ultraNow && n === 'Workflow')) : []),
           ...(set.bashOnly !== false && gitBash() ? ['PowerShell'] : []),
           ...(!claude && connectors.searchActive(meta.projectId) ? ['WebSearch'] : []),
         ];
         return off.length ? { disallowedTools: off } : {};
       })(),
       // Kip manages threads through his krypt tools and keeps notes in his folder: no shell, no subagents, no skills.
-      ...(isKip ? { tools: KIP_TOOLS, skills: [] } : driver ? { tools: [], skills: [] } : Array.isArray(meta.template?.skills) ? { skills: meta.template.skills } : Array.isArray(set.threadSkills) ? { skills: set.threadSkills } : {}),
+      // With Ultracode on he may run workflows, whose agents get the tools he has and no more.
+      ...(isKip ? { tools: ultraNow ? [...KIP_TOOLS, 'Workflow'] : KIP_TOOLS, skills: [] } : driver ? { tools: [], skills: [] } : Array.isArray(meta.template?.skills) ? { skills: meta.template.skills } : Array.isArray(set.threadSkills) ? { skills: set.threadSkills } : {}),
       permissionMode: meta.mode,
       allowDangerouslySkipPermissions: true,
       ...(claude && budgets.get(tid) ? { maxBudgetUsd: budgetLeft(tid) } : {}),
@@ -2751,6 +2901,7 @@ function follow(s: Session, { loads, wait }: Launch): void {
   if (s.closed) throw new Error('The session closed while it started.');
 
   void s.q!.supportedCommands().then((list) => setCommands(tid, list), () => undefined);
+  void ultraCheck(s);
   void mcpwait.follow({
     ...loads,
     status: async () => (s.q ? await s.q.mcpServerStatus().catch(() => null) : null),
@@ -3160,6 +3311,7 @@ async function routeTurn(tid: string, body: string, nFiles: number, idleSince: n
     else if (live.q) {
       try {
         await live.q.setModel(model);
+        void ultraCheck(live);
       } catch (e) {
         bus.log('warn', `route setModel: ${(e as Error).message}`);
         closeSession(tid);
@@ -3554,8 +3706,9 @@ export async function interrupt(tid: string): Promise<void> {
       if (s.interrupted) s.dropQueued = true;
       else closeSession(tid);
     } else if (s.running && !s.closed && !s.mainOpen) {
-      // Only background helpers were at work, and they are stopped: no turn is open, so no result comes to say it is over.
+      // Only background helpers or a workflow were at work, and they are stopped: no turn is open, so no result comes to say it is over.
       s.interrupted = false;
+      s.held = null;
       cutOff(tid);
       if (!guard.atLimit(tid)) bus.ended(tid, 'stopped');
       setRunning(s, false);
@@ -3622,7 +3775,10 @@ export async function setModel(tid: string, model: string): Promise<void> {
   if (!s?.q || s.closed) return;
   // An endpoint's model also sits in the session's environment (background and subagent slots): reopen.
   if (prov.kind === 'endpoint' || route.subagentModel(meta) !== subWas) return restart(tid);
-  try { await s.q.setModel(model); } catch (e) { bus.log('warn', `setModel: ${(e as Error).message}`); }
+  try {
+    await s.q.setModel(model);
+    void ultraCheck(s);
+  } catch (e) { bus.log('warn', `setModel: ${(e as Error).message}`); }
 }
 
 /** Reopen the session (it resumes) before the next turn: now if idle, else when this turn ends. */
@@ -3698,7 +3854,7 @@ export function setProvider(tid: string, providerId: string, model: string): voi
   const m = store.updateThread(tid, {
     provider: providerId,
     model: prov.kind === 'acp' ? agentmodels.pick(providerId, model) : model,
-    agent: prov.kind === 'acp' && !other ? meta.agent : undefined,
+    agent: prov.kind !== 'acp' ? undefined : other ? keptAgent(meta, providerId) : meta.agent,
     failedOver: undefined,
     ...(other ? { sessionId: undefined, seen: undefined, memBlock: undefined, memTold: undefined, smallCode: undefined, preambleDue: undefined, context: undefined, commands: undefined, projectOff: undefined } : {}),
     ...(parentEnd ? { carry: { how: 'side' as const, from: modelLabel(`${before}::${meta.model}`), tid: meta.side, upTo: parentEnd.id } } : {}),
@@ -3745,6 +3901,44 @@ export function setEffort(tid: string, effort: ThreadMeta['effort']): void {
   if (meta) emitMeta(meta);
   // Effort is a launch option: reopen the session (it resumes) before the next turn.
   restart(tid);
+}
+
+/**
+ * Ultracode on or off for one thread: the person's own press in the window, nobody else's (shared/ultra.ts).
+ * Returns why not, or null. The tool list changes with it, so the session reopens as it does for a new effort.
+ */
+export function setUltra(tid: string, on: boolean): string | null {
+  const meta = store.thread(tid);
+  if (!meta) return 'Thread not found.';
+  const prov = providerOf(meta);
+  if (on) {
+    const bar = ultraBar(meta, prov.kind, prov.name, automations.inRun(tid) || store.automations().some((a) => a.threadPer === 'automation' && a.threadId === tid));
+    if (bar) return bar;
+  } else if (meta.side) return ultraBar(meta, prov.kind, prov.name);
+  if (!!meta.ultra === on) return null;
+  const m = store.updateThread(tid, { ultra: on ? true : undefined, ultraOut: undefined });
+  if (m) emitMeta(m);
+  restart(tid);
+  return null;
+}
+
+/** Switched on, but Claude Code says it can't run it here (the model, the plan, a setting): said once, and marked on the switch. */
+async function ultraCheck(s: Session): Promise<void> {
+  const tid = s.threadId;
+  const asks = (): ThreadMeta | null => {
+    const m = store.thread(tid);
+    return m && !s.closed && ultraOn(m, providerOf(m).kind, automations.inRun(tid)) ? m : null;
+  };
+  if (!asks()) return;
+  const ok = await ultra.available(s.q);
+  const meta = asks();
+  if (ok === null || !meta || !!meta.ultraOut === !ok) return;
+  const m = store.updateThread(tid, { ultraOut: ok ? undefined : true });
+  if (m) emitMeta(m);
+  if (ok) return;
+  const text = `Ultracode is on, but Claude Code can't use it here: ${modelLabel(`claude::${meta.model}`)} does not support it, or workflows are off in your Claude Code settings, by your plan or by your organization. The thread works without it.`;
+  if (s.ahead) s.unsaid.push(text);
+  else notice(tid, 'warn', text);
 }
 
 export function drop(tid: string): void {

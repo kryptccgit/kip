@@ -51,7 +51,7 @@ export function CompareBar({ meta }: { meta: ThreadMeta }) {
             <button
               key={t.id}
               onClick={() => !here && void select(t.id)}
-              title={[p && p.kind !== 'claude' ? p.name : '', t.worktree ? `Branch ${t.worktree.branch}` : 'In the project folder', t.settledAt ? 'Settled' : ''].filter(Boolean).join(' · ')}
+              title={[p && p.kind !== 'claude' ? p.name : '', t.worktree ? `Branch ${t.worktree.branch}` : 'In the project folder', t.settledAt ? 'Archived' : ''].filter(Boolean).join(' · ')}
               className={cls(
                 'no-drag flex min-w-0 shrink-0 items-center gap-2 rounded-lg px-2.5 py-1 text-xs transition',
                 here ? 'bg-white/[0.09] text-white' : 'text-white/60 hover:bg-white/[0.05] hover:text-white',

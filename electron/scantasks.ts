@@ -5,7 +5,8 @@ import path from 'node:path';
 // nothing an agent wrote is ever run. So each one has exactly one right answer. Change what a task asks for or the
 // files it works on, and raise TASKS_REV: results from before it no longer say anything about results after it.
 
-export const TASKS_REV = 2;
+// 3: a free model is measured by its own answers only (free.ts `only`); before, others answered for it.
+export const TASKS_REV = 3;
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;

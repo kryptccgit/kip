@@ -1,4 +1,5 @@
 // Kip's jobs with the real queue, on a stand-in store (electron/kipwork.ts).
+import { tidyLines } from '../shared/plain';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -333,6 +334,9 @@ const kipTool = async (name: string, args: Record<string, unknown>): Promise<str
     newThread: async () => (thread('started0'), threads.get('started0')!),
     capped: () => cap,
     rows: () => [],
+    archive: async (t: string) => (Object.assign(threads.get(t)!, { settledAt: 1 }), 'Archived. Its worktree goes in a few seconds; the branch stays.'),
+    unarchive: async (t: string) => (Object.assign(threads.get(t)!, { settledAt: undefined }), 'Back.'),
+    pin: (t: string, on: boolean) => void Object.assign(threads.get(t)!, { pinned: on }),
   } as never);
   const list: Array<{ name: string; cb: (a: unknown) => Promise<{ content: Array<{ text: string }> }> }> = [];
   kip.server({ tool: (n: string, _d: string, _s: unknown, cb: never) => list.push({ name: n, cb }), createSdkMcpServer: () => ({}) } as never, 'kip');
@@ -340,6 +344,39 @@ const kipTool = async (name: string, args: Record<string, unknown>): Promise<str
   crew.shutdown();
   return out;
 };
+
+test('Kip renames, pins, archives and brings back threads, many in one call', async () => {
+  thread('aaaa0000');
+  thread('bbbb0000', { settledAt: 5 });
+  const said = await kipTool('organize_threads', { threads: [{ thread: 'aaaa00', title: '  Fix the\n login ', pinned: true, archived: true }, { thread: 'bbbb0000', archived: false }, { thread: 'nope0000', title: 'x' }] });
+  assert.deepEqual([threads.get('aaaa0000')!.title, threads.get('aaaa0000')!.pinned, !!threads.get('aaaa0000')!.settledAt, !!threads.get('bbbb0000')!.settledAt], ['Fix the login', true, true, false]);
+  assert.match(said, /renamed to "Fix the login", pinned, archived \(Its worktree goes in a few seconds; the branch stays\)\./);
+  assert.match(said, /"bbbb0000": back in the list\.\n- nope0000: no such thread\./);
+  assert.match(await kipTool('organize_threads', { threads: [{ thread: 'aaaa0000', title: 'Fix the login', archived: true }] }), /already so/);
+});
+
+test('Kip archives nothing that works or waits, and never touches his own thread or a side chat', async () => {
+  thread('runs0000');
+  running.add('runs0000');
+  thread('waits000', { wait: { until: Date.now() + 1000, why: 'usage limit', n: 1 } });
+  thread('queue000', { queue: [{ id: 'q', text: 'next' }] as never });
+  thread('side0000', { side: { of: 'runs0000' } as never });
+  thread('watch000', { pr: { watch: true } as never });
+  const ids = ['runs0000', 'waits000', 'queue000', 'watch000', 'side0000', 'kip'];
+  const said = await kipTool('organize_threads', { threads: ids.map((thread) => ({ thread, title: 'New', archived: true })) });
+  for (const id of ids) assert.equal(threads.get(id)!.settledAt, undefined, id);
+  assert.equal(said.match(/not archived, it still has work going or waiting/g)?.length, 4);
+  assert.equal(said.match(/no such thread/g)?.length, 2);
+  // The name still changed where only the archiving was refused, and the answer says so.
+  assert.match(said, /"runs0000": renamed to "New", not archived/);
+  assert.equal(threads.get('kip')!.title, 'kip');
+});
+
+test('a thread Kip starts takes the name he gives it, before its first message', async () => {
+  await kipTool('start_thread', { project: 'proj', prompt: 'Say what the README says.', title: 'Read the README' });
+  assert.equal(threads.get('started0')!.title, 'Read the README');
+  assert.equal(sent.length, 1);
+});
 
 test('Kip stops a thread that waits for a limit', async () => {
   thread('waiting0', { wait: { until: Date.now() + 1000, why: 'usage limit', n: 1 } });
@@ -402,4 +439,19 @@ test('the mode Kip starts a thread in: the default, a stricter limit, or Full ac
   assert.equal(m({ kipMaxMode: 'auto' }), 'default');
   threads.get('kip')!.mode = 'bypassPermissions';
   assert.equal(m({}), 'bypassPermissions');
+});
+
+test('Kip leaves a workflow that waits at a step, and a thread that asks something, where they are', async () => {
+  thread('flow0000');
+  thread('asks0000');
+  const was = (globalThis as { __fake?: Record<string, object> }).__fake;
+  (globalThis as { __fake?: Record<string, object> }).__fake = { ...was, './automations': { ...was?.['./automations'], inRun: (t: string) => t === 'flow0000' }, './overview': { ...was?.['./overview'], asksOf: (t: { id: string }) => (t.id === 'asks0000' ? [{}] : []) } };
+  await kipTool('organize_threads', { threads: ['flow0000', 'asks0000'].map((thread) => ({ thread, archived: true })) });
+  (globalThis as { __fake?: Record<string, object> }).__fake = was;
+  assert.deepEqual(['flow0000', 'asks0000'].map((id) => threads.get(id)!.settledAt), [undefined, undefined]);
+});
+
+test('the card for it names the threads', () => {
+  const list = [{ id: 'aaaa0000-1', title: 'Fix the login' }];
+  assert.deepEqual(tidyLines({ threads: [{ thread: 'aaaa0000', archived: true }, { thread: 'aaaa0000', title: 'Login', pinned: true }, { thread: 'zzzz', archived: false }, null] }, list), ['Archive "Fix the login"', 'Pin, Rename "Fix the login" to "Login"', 'Bring back "zzzz"']);
 });

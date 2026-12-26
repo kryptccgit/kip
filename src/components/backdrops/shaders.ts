@@ -323,11 +323,203 @@ vec3 scene(vec2 uv, vec2 p) {
   }
   return col;
 }`,
+  // A temple in dark stone: fluted columns at both sides, a key pattern over them, veins that hardly move. On a light page
+  // it is turned over like the others, and is white marble there.
+  marble: `
+float key(vec2 g) {
+  float x = floor(mod(g.x, 8.)), y = floor(g.y);
+  if (y < 0. || y > 6.) return 0.;
+  if (y == 0.) return 1.;
+  if (x == 0. || (y == 6. && x < 7.)) return 1.;
+  if (x == 6. && y > 1.) return 1.;
+  if (y == 2. && x > 1. && x < 7.) return 1.;
+  if (x == 2. && y > 1. && y < 5.) return 1.;
+  return y == 4. && x > 1. && x < 5. ? 1. : 0.;
+}
+float vein(vec2 q, float thin) { return pow(1. - abs(2. * noise(q) - 1.), thin); }
+vec3 stone(vec2 p, float seed) {
+  vec2 q = rot(.55) * p * 1.5 + seed;
+  q += .55 * vec2(fbm(q * 1.1 + u_t * .006), fbm(q * 1.1 + 8.3 - u_t * .005));
+  float n = fbm(q * 1.4), a = vein(q * vec2(1.1, 2.3) + n, 22.), b = vein(q * vec2(2.6, 4.7) + n * 2., 30.);
+  vec3 col = deep(c0, .105) * (.72 + .62 * n);
+  col += c1 * (.13 * min(a, .8) * smoothstep(.3, .7, n) + .08 * b + .03 * a);
+  return col + c2 * .1 * vein(q * vec2(.9, 1.9) + 4. + n, 60.) * smoothstep(.45, .65, n);
+}
+float box(vec2 d, vec2 r, float e) { return smoothstep(e, -e, max(abs(d.x) - r.x, abs(d.y) - r.y)); }
+vec3 scene(vec2 uv, vec2 p) {
+  float px = 1. / u_res.y, side = .5 * u_res.x / u_res.y;
+  vec3 col = stone(p, 0.) * (1. - .28 * smoothstep(.3, 1.1, length(p * vec2(.75, 1.))));
+  /* light that falls in from the upper left */
+  col += c1 * .035 * smoothstep(.35, 0., abs(p.x * .8 + p.y * .6 + .25)) * smoothstep(-.6, .5, p.y);
+  float top = .3, foot = -.44;
+  for (int i = 0; i < 2; i++) {
+    float f = float(i), at = side - .105 - f * .235, w = .058 - f * .006;
+    vec2 d = vec2(abs(p.x) - at, p.y);
+    float fade = 1. - f * .45, bulge = w * (1. - .1 * smoothstep(foot, top, p.y));
+    float u = d.x / bulge;
+    col *= 1. - .35 * fade * smoothstep(w * 2.6, w, abs(d.x + w * .35)) * step(foot, p.y) * step(p.y, top);
+    if (abs(u) < 1. && p.y < top - .03 && p.y > foot + .03) {
+      float turn = asin(clamp(u, -1., 1.));
+      float flute = pow(abs(cos(turn * 7.)), .55), round_ = cos(turn - .45 * sign(p.x) * -1.);
+      vec3 body = mix(stone(p * 1.4, 3. + f), deep(c0, .105), .55) * 1.15 + c1 * .1 * max(round_, 0.) * (.35 + .65 * flute);
+      col = mix(col, body * (.55 + .45 * flute), fade * smoothstep(1., 1. - px * 2. / bulge, abs(u)));
+    }
+    float e = px * .8;
+    if (abs(d.x) > w * 1.6 || (p.y < top - .05 && p.y > foot + .05)) continue;
+    vec3 slab = stone(p * 1.3, 6.) * 1.2 + c1 * .075;
+    float cap = max(box(d - vec2(0., top - .008), vec2(w * 1.5, .009), e), max(box(d - vec2(0., top - .024), vec2(w * 1.24, .008), e), max(box(d - vec2(0., foot + .024), vec2(w * 1.2, .009), e), box(d - vec2(0., foot + .007), vec2(w * 1.45, .009), e))));
+    col = mix(col, slab, cap * fade);
+    float curl = length(vec2(abs(d.x) - w * 1.12, d.y - top + .024));
+    float volute = smoothstep(.0165 + e, .0165 - e, curl);
+    col = mix(col, slab * (.7 + .5 * smoothstep(-.4, .4, sin(curl * 900. + atan(d.y - top + .024, abs(d.x) - w * 1.12)))), volute * fade);
+  }
+  /* the beam the columns carry, and the step they stand on */
+  float beam = box(p - vec2(0., .34), vec2(9., .034), px);
+  if (beam > 0.) col = mix(col, stone(p * 1.2, 11.) * 1.1 + c1 * .03, beam * .85);
+  float unit = .0056;
+  vec2 g = vec2(abs(p.x) / unit + 3.5, (.3596 - p.y) / unit);
+  float soft = clamp(unit / (px * 2.5), .25, 1.);
+  col = mix(col, c2 * .74, key(g) * .62 * soft);
+  float line = max(max(smoothstep(px * 1.4, 0., abs(p.y - .3715)), smoothstep(px * 1.4, 0., abs(p.y - .3085))), smoothstep(px * 1.4, 0., abs(p.y - foot + .004)));
+  col = mix(col, c2 * .7, line * .75);
+  return col * (p.y < foot - .004 ? .8 : 1.);
+}`,
+  // An evening in spring, drawn flat like a cartoon: a low sun, clouds with hard edges, a gate, petals on the wind.
+  blossom: `
+float puff(vec2 p, float seed) {
+  float d = 0.;
+  for (int i = 0; i < 9; i++) {
+    float f = float(i); vec2 h = hash2(vec2(f, seed));
+    vec2 c = vec2((h.x - .5) * .62, .02 + .085 * h.y * (1. - 2.2 * abs(h.x - .5)));
+    d = max(d, (.05 + .07 * h.y) * (1.15 - 1.5 * abs(h.x - .5)) - length(p - c));
+  }
+  return d;
+}
+vec3 scene(vec2 uv, vec2 p) {
+  float px = 1. / u_res.y, hz = -.24;
+  float y = clamp((p.y - hz) / .74, 0., 1.);
+  vec3 col = mix(mix(c0, c1, smoothstep(0., .42, y)), deep(c2, .34), smoothstep(.3, 1., y));
+  vec2 s = p - vec2(.34, .0);
+  float l = length(s);
+  col += mix(c0, c3, .5) * .28 * exp(-max(l - .15, 0.) * 5.);
+  col = mix(col, mix(c3, vec3(1.), .35), smoothstep(.15 + px, .15 - px, l));
+  vec2 sg = p * 26.; vec2 sh = hash2(floor(sg));
+  col += step(.9, sh.x) * smoothstep(.09, .02, length(fract(sg) - .5 - (vec2(hash1(floor(sg) + 9.), sh.y) - .5) * .8)) * smoothstep(.55, .95, y) * (.6 + .4 * sin(u_t + sh.y * 40.));
+  for (int i = 0; i < 6; i++) {
+    float f = float(i), k = hash1(vec2(f, 3.)), z = 1.75 - f * .16;
+    vec2 q = p * z; q.x += u_t * .0045 * (1. + f * .4) + f * 1.13 + k;
+    float wide = 3.1; q.x = mod(q.x, wide) - wide * .5;
+    q.y -= (.3 - f * .085 + .05 * k) * z;
+    if (abs(q.x) > .46 || q.y > .26 || q.y < -.05) continue;
+    float d = puff(q, f * 7. + 2.);
+    if (d <= 0.) continue;
+    float in_ = smoothstep(0., px * z * 1.5, d), under = smoothstep(-.035, -.028, q.y);
+    float lit = smoothstep(0., px * 3., puff(q - vec2(-.02, .022), f * 7. + 2.) - .004);
+    vec3 shade = mix(mix(c1, c2, .32), c0, .25), face = mix(c0, vec3(1.), .42);
+    vec3 cl = mix(face, mix(shade, c0, .35), lit * .75);
+    cl = mix(shade, cl, smoothstep(-.012, .03, q.y));
+    col = mix(col, cl, in_ * under);
+  }
+  for (int i = 0; i < 3; i++) {
+    float f = float(i), x = p.x * (1.5 + f * .7) + f * 5.;
+    float h = hz + .1 - f * .075 + .11 * (noise(vec2(x, f)) - .4) * (1.6 - f * .3) + .018 * noise(vec2(x * 7., f + 4.)) * f;
+    if (i == 0) h = max(h, hz + .28 - .62 * abs(p.x + .47) - .05 * smoothstep(.05, 0., abs(p.x + .47)));
+    vec3 hill = mix(mix(c1, c0, .3), deep(c2, .13), .42 + f * .28);
+    if (i == 0 && abs(p.x + .47) < .2 && p.y > hz + .185 + .018 * sin(p.x * 120.) * noise(vec2(p.x * 40., 2.))) hill = mix(c0, vec3(1.), .5);
+    col = mix(col, hill, smoothstep(px, -px, p.y - h));
+  }
+  /* the gate */
+  vec2 g = p - vec2(.52, -.2); float ax = abs(g.x);
+  float bend = .22 * ax * ax;
+  float gate = max(step(abs(ax - .1 - .06 * (.12 - g.y) * .5), .0085) * step(-.3, g.y) * step(g.y, .125), step(abs(g.y - .137 - bend), .012) * step(ax, .175));
+  gate = max(gate, step(abs(g.y - .082), .0065) * step(ax, .137));
+  gate = max(gate, step(abs(g.x), .008) * step(abs(g.y - .108), .02));
+  col = mix(col, deep(mix(c2, c0, .3), .17), gate);
+  for (int i = 0; i < 5; i++) {
+    float f = float(i), z = 3. + f * 1.8;
+    vec2 q = p; q.x += u_t * (.05 + .008 * f) + .04 * sin(p.y * 5. + u_t * .5 + f); q.y += u_t * (.038 + .006 * f);
+    q = q * z + f * 13.;
+    vec2 id = floor(q), h = hash2(id + f * 17.);
+    if (hash1(id * 1.9 + f) < .56) continue;
+    vec2 d = rot(u_t * (.4 + h.x) + h.y * 30.) * (fract(q) - .5 - (h - .5) * .5);
+    d.x /= .35 + .65 * abs(cos(u_t * (.7 + h.y) + h.x * 20.));
+    float r = .05 + .035 * h.x, a = d.y / r;
+    float w = r * .62 * sqrt(max(0., 1. - a * a)) * (1. - .28 * a), notch = smoothstep(.12, 0., a - .74 - 1.5 * abs(d.x) / r);
+    float e = px * z + (i == 0 ? .012 : 0.);
+    float leaf = smoothstep(e, -e, abs(d.x) - w) * step(abs(a), 1.) * notch;
+    vec3 pink = mix(mix(c0, vec3(1.), .55), c0, .5 * smoothstep(-.2, -1., a) + .3 * h.y);
+    col = mix(col, pink, leaf * (.9 - f * .1));
+  }
+  return col;
+}`,
+  // A city at night in the rain: towers in smog, lit windows, signs, traffic in the air. Every few seconds the picture slips.
+  city: `
+vec3 scene(vec2 uv, vec2 p) {
+  float px = 1. / u_res.y, beat = floor(u_t * 9.), slip = step(.93, hash1(vec2(floor(u_t * .45), 3.))) * step(.5, hash1(vec2(beat, 8.)));
+  float row = floor(p.y * 26.);
+  p.x += slip * step(.8, hash1(vec2(row, beat))) * (hash1(vec2(beat, row + 5.)) - .5) * .06;
+  float up = clamp(p.y + .5, 0., 1.);
+  float smog = fbm(p * vec2(1.6, 3.) + vec2(u_t * .02, -u_t * .008));
+  vec3 col = mix(c0 * .3 + c2 * .12, deep(c3, .07), smoothstep(.05, .85, up + .3 * (smog - .5)));
+  col += c1 * .05 * smoothstep(.4, .9, smog);
+  for (int i = 0; i < 2; i++) {
+    float f = float(i), a = .35 * sin(u_t * .11 + f * 2.4) + (f - .5) * .5;
+    vec2 q = rot(a) * (p - vec2(-.35 + f * .85, -.4));
+    col += mix(c1, c0, f) * .09 * smoothstep(.018 + .1 * max(q.y, 0.), 0., abs(q.x)) * step(0., q.y) * exp(-q.y * 1.8);
+  }
+  for (int i = 0; i < 5; i++) {
+    float f = float(i), z = 1. - f * .15;
+    float wide = .075 + .028 * f, x = p.x / wide + f * 7.3, id = floor(x), fx = fract(x) - .5;
+    vec2 h = hash2(vec2(id, f * 9. + 1.));
+    float tall = -.36 + (.62 - f * .115) * (.25 + .75 * h.x * h.x) + .1 * h.y, half_ = .34 + .16 * h.y;
+    /* a step back near the top, and a mast on some */
+    float at = step(p.y, tall) * step(abs(fx), half_);
+    at = max(at, step(p.y, tall + .035 + .03 * h.y) * step(abs(fx), half_ * .55));
+    float mast = step(.62, h.y) * step(p.y, tall + .13) * step(abs(fx) * wide, .0014 + px * .5);
+    vec3 wall = mix(mix(c0 * .2 + c2 * .1, deep(c3, .13), .35 + .1 * f), deep(c3, .022), f / 4.);
+    vec2 cell = vec2(.0085, .0125) * (1. + f * .28), w = vec2(fx * wide, p.y) / cell, wi = floor(w), wf = fract(w) - .5;
+    float on = hash1(wi + id * 13. + f * 31.), big = clamp(cell.x / (px * 3.), 0., 1.);
+    float pane = smoothstep(.36, .3, abs(wf.x)) * smoothstep(.32, .26, abs(wf.y)) * step(.67, on) * step(abs(fx), half_ - .07) * step(p.y, tall - .012);
+    vec3 glow = on > .93 ? c1 : on > .88 ? c2 : mix(c0, vec3(1., .85, .6), .45);
+    wall += glow * pane * (.2 + .5 * hash1(wi + 3.)) * (.5 + .12 * f) * big;
+    wall += (c0 * .2 + c2 * .1) * smoothstep(-.05, -.5, p.y) * (1. - f * .2);
+    if (h.x > .42 && i > 0) {
+      /* a sign down the side of a tower: bars that could be letters */
+      float sx = (fx - half_ * .45 * (h.y > .5 ? 1. : -1.)) * wide, sy = p.y - tall + .11 + .06 * h.x, long_ = .05 + .035 * h.y;
+      vec3 neon = h.y > .66 ? c0 : h.y > .33 ? c1 : c2;
+      float in_ = step(abs(sx), .0105) * step(abs(sy), long_), frame = in_ * (1. - step(abs(sx), .009) * step(abs(sy), long_ - .0015));
+      vec2 b = vec2(sx / .0042, sy / .0042); vec2 bi = floor(b);
+      float ink = in_ * step(abs(sx), .0066) * step(.42, hash1(bi + id * 5.)) * step(.22, fract(sy / .021));
+      float live = .8 + .2 * step(.08, hash1(vec2(floor(u_t * 7.), id + f)));
+      wall = mix(wall, neon * .1, in_);
+      wall += neon * (ink * .95 + frame * .6) * live;
+      wall += neon * .2 * exp(-length(vec2(max(abs(sx) - .008, 0.), max(abs(sy) - long_, 0.))) * 42.) * live;
+    }
+    col = mix(col, wall, max(at, mast));
+    col += c2 * step(.62, h.y) * smoothstep(.006, 0., length(vec2(fx * wide, p.y - tall - .13))) * (.4 + .6 * step(0., sin(u_t * 2. + id)));
+    col += (c0 * .055 + c2 * .02) * smoothstep(.2, -.45, p.y) * smoothstep(.3, .75, smog);
+    /* traffic between the rows of towers */
+    float lane = -.02 - f * .062 + .012 * sin(p.x * 2. + f), dir = mod(f, 2.) * 2. - 1.;
+    float cx = p.x * 5. * z + dir * u_t * (.32 + .05 * f), ci = floor(cx);
+    vec2 c = vec2((fract(cx) - .5) / (5. * z), p.y - lane - .012 * (hash1(vec2(ci, f)) - .5));
+    float car = step(.45, hash1(vec2(ci, f + 60.)));
+    float trail = smoothstep(.05, 0., dir * c.x) * step(0., dir * c.x);
+    col += car * (dir > 0. ? c2 : mix(c1, vec3(1.), .4)) * (smoothstep(.0035, .0005, length(c)) + .35 * trail * smoothstep(.0018, 0., abs(c.y)));
+  }
+  for (int i = 0; i < 2; i++) {
+    float f = float(i); vec2 u = vec2(p.x + p.y * .11, p.y) * vec2(70. + f * 45., 1.6 + f);
+    float c = floor(u.x), h = hash1(vec2(c, f * 9.)); u.y += u_t * (2.1 + h) + h * 20.;
+    float k = hash1(vec2(c, floor(u.y))), y = fract(u.y);
+    col += mix(c1, vec3(1.), .5) * smoothstep(.12, 0., abs(fract(u.x) - .5)) * step(.7, k) * smoothstep(0., .05, y) * smoothstep(.4, .05, y) * .1;
+  }
+  col += slip * step(.88, hash1(vec2(row, beat + 2.))) * mix(c1, c2, hash1(vec2(row, 1.))) * .16;
+  return col * (.95 + .05 * sin(gl_FragCoord.y * 2.1));
+}`,
 };
 
 export const shaderFor = (id: Exclude<LiveBackdrop, 'particles'>): string => HEAD + SCENES[id] + TAIL;
 
 /** Soft pictures are drawn at half size and stretched: nobody sees it, and it is a quarter of the work. Aurora's stars go on top at full size (particles.ts). */
 export const HALF = new Set<LiveBackdrop>(['aurora', 'mesh']);
-/** Fifteen frames a second do for a sky that moves a few pixels in one. */
-export const CALM = new Set<LiveBackdrop>(['stars']);
+/** Fifteen frames a second do for a picture that moves a few pixels in one. */
+export const CALM = new Set<LiveBackdrop>(['stars', 'marble']);

@@ -3,6 +3,7 @@ import { VoiceEndSelect, useVoiceEndHint } from './settings/VoiceEnd';
 import { kept } from '../lib/kept';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, ArrowUp, Copy, Plus, Terminal, Trash2 } from 'lucide-react';
+import { othersOf } from '@shared/accounts';
 import { startsOnAuto } from '@shared/agentTiers';
 import { autoRunsOn } from '@shared/tune';
 import { DEFAULT_CLAUDE, EFFORTS, MODES, type CliState, type Effort, type PermissionMode } from '@shared/types';
@@ -159,7 +160,7 @@ function GeneralTab() {
             <Row label="Name threads with the text model" hint="Off: a thread is named after its first words.">
               <Toggle on={settings.aiTitles} onChange={(v) => void save({ aiTitles: v })} />
             </Row>
-            <Row label="Settle idle threads" hint="Threads nobody touched for a while leave the list and their worktree is cleaned up. Pinned ones stay.">
+            <Row label="Archive idle threads" hint="Threads nobody touched for a while leave the list and their worktree is cleaned up. Pinned ones stay.">
               <select className="input w-[180px] py-1.5 text-xs" value={settings.autoSettleDays} onChange={(e) => void save({ autoSettleDays: Number(e.target.value) })}>
                 {[0, 3, 7, 14, 30].map((d) => (
                   <option key={d} value={d} className="bg-krypt-panel">
@@ -436,6 +437,12 @@ function FailoverSection() {
     const o = groups.flatMap((g) => g.options.map((x) => ({ ...x, g: g.label }))).find((x) => x.value === v);
     return o ? `${o.g} · ${o.label}` : v.replace('::', ' ');
   };
+  /** A backup that is one of several accounts of its service: when it is passed over, and why. */
+  const accounts = (v: string): string | null => {
+    const others = othersOf(providers, v.split('::')[0]).map((p) => p.name);
+    if (settings.accountSwitch) return null;
+    return others.length ? `Skipped for threads that ran on ${others.join(' or ')}, or while that is out. Same service, and switching accounts at a limit is off (Agent programs).` : null;
+  };
   const set = (next: string[]): void => void save({ failover: next });
   const move = (i: number, d: number): void => {
     const next = list.slice();
@@ -452,7 +459,10 @@ function FailoverSection() {
         {list.map((v, i) => (
           <div key={v} className="glass-card flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs">
             <span className="w-4 text-white/35">{i + 1}</span>
-            <span className="min-w-0 flex-1 truncate text-white/85">{label(v)}</span>
+            <span className="min-w-0 flex-1 text-white/85">
+              <span className="block truncate">{label(v)}</span>
+              {accounts(v) && <span className="block text-[11px] leading-relaxed text-white/45">{accounts(v)}</span>}
+            </span>
             <button disabled={i === 0} onClick={() => move(i, -1)} className="rounded p-1 text-white/40 hover:text-white disabled:opacity-30" title="Earlier">
               <ArrowUp className="h-3 w-3" />
             </button>

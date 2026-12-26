@@ -1,4 +1,5 @@
 import type { LimitInfo, MoveChoice, Settings } from '../shared/types';
+import { onePerService } from '../shared/accounts';
 import { headLine, headOf } from '../shared/headroom';
 import { pickShare } from '../shared/spread';
 import * as breaker from './breaker';
@@ -31,7 +32,8 @@ export const choices = (): Array<{ id: string; name: string; kind: MoveChoice['k
 /** The ones in play: none while it is off, or with fewer than two left to share between. */
 function ticked(s: Settings): ReturnType<typeof choices> {
   if (!s.share?.on) return [];
-  const l = choices().filter((c) => s.share!.ais.includes(c.id));
+  // One account of a service at most: two of them would share its limits out between them.
+  const l = onePerService(choices().filter((c) => s.share!.ais.includes(c.id)), store.providers(), s.defaultProvider);
   return l.length > 1 ? l : [];
 }
 
@@ -58,7 +60,8 @@ export function pick(from?: string): Shared | null {
       return {
         id: c.id,
         head: headOf(c.id, all, now),
-        out: typeof who === 'string' || !!breaker.outOf(c.id, who.model),
+        // Also one whose other account is out: only the person moves work over to it, unless they made it the default.
+        out: typeof who === 'string' || !!breaker.outOf(c.id, who.model) || (c.id !== store.settings().defaultProvider && !!breaker.accountHeld(c.id)),
         paid: c.kind === 'paid',
         busy: Math.max(mine.filter((t) => runner.isRunning(t.id)).length, recent.length),
         last: Math.max(0, ...mine.map((t) => t.createdAt), ...recent),

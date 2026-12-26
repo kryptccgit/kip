@@ -14,7 +14,7 @@ import { lookNow, sameProfile, setLook, useLook } from './live';
 import { useCustomizeTab } from './tabs';
 import { Colour, FOCUS, Slide, Switch, Tile, TINY } from './ui';
 
-export const LIVE_NAMES: Record<LiveBackdrop, string> = { aurora: 'Aurora', mesh: 'Mesh', stars: 'Stars', warp: 'Warp', waves: 'Waves', rain: 'Rain', particles: 'Particles', grid: 'Neon grid', embers: 'Embers', bubbles: 'Bubbles' };
+export const LIVE_NAMES: Record<LiveBackdrop, string> = { aurora: 'Aurora', mesh: 'Mesh', stars: 'Stars', warp: 'Warp', waves: 'Waves', rain: 'Rain', particles: 'Particles', grid: 'Neon grid', embers: 'Embers', bubbles: 'Bubbles', marble: 'Marble', blossom: 'Blossom', city: 'Neon city' };
 
 type Change = (patch: Partial<Backdrop>, more?: boolean) => void;
 

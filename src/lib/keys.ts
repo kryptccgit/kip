@@ -117,7 +117,8 @@ const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'OS', 
 
 /** The key of a press, by the name combinations use: "K", "Enter", "Esc", "Up", "Space", "`". Null for a modifier alone. */
 export function keyName(e: KeyPress): string | null {
-  if (MODIFIERS.has(e.key)) return null;
+  // Autofill, text expanders and some dictation tools send a press with no key at all (a user's log, 2026-12-26).
+  if (!e.key || MODIFIERS.has(e.key)) return null;
   if (e.code === 'Space') return 'Space';
   if (NAMED[e.key]) return NAMED[e.key];
   // A layout with no Latin letters (Russian, Greek, Hebrew, Arabic) gives its own letter even with Ctrl held:
@@ -174,7 +175,7 @@ export function matchKey(e: KeyPress, action: KeyActionId, overrides?: KeyOverri
  * a shortcut the app shipped on Ctrl+Alt. One the person picked themselves stays theirs.
  */
 function typesWithAltGr(e: KeyPress): boolean {
-  return !!e.getModifierState?.('AltGraph') && e.key.length === 1 && e.key.toUpperCase() !== keyName(e);
+  return !!e.getModifierState?.('AltGraph') && e.key?.length === 1 && e.key.toUpperCase() !== keyName(e);
 }
 
 /**

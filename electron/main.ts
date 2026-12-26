@@ -61,6 +61,7 @@ import { outWords } from '../shared/out';
 import { endOf, waits, whenAt } from '../shared/turnend';
 import { overWords } from '../shared/when';
 import { withScheme } from '../shared/serveraddr';
+import { serviceOf } from '../shared/accounts';
 import { insteadOf, startModel } from '../shared/startson';
 import * as updates from './updates';
 import * as prompts from './prompts';
@@ -146,6 +147,7 @@ import * as mcpfiles from './mcpfiles';
 import * as mcpwait from './mcpwait';
 import * as bus from './bus';
 import * as runner from './runner';
+import * as accounts from './accounts';
 import * as acp from './acp';
 import * as git from './git';
 import * as goal from './goal';
@@ -155,6 +157,7 @@ import * as providers from './providers';
 import * as connectors from './connectors';
 import * as secrets from './secrets';
 import * as voice from './voice';
+import * as watchdog from './watchdog';
 import { zip } from './zip';
 import { setPresence, startDiscordPresence, stopDiscordPresence } from './discord';
 
@@ -198,6 +201,19 @@ const log = (level: 'info' | 'warn' | 'error', msg: string): void => {
   applog.write(level, 'main', msg);
   applog.echo(level, msg);
 };
+
+/** A scratch chat's folder goes to the bin. The agent that worked in it may hold it for a moment longer: asked again for half a minute, or it stayed for good (a user's log, 2026-12-26). */
+async function binned(dir: string): Promise<void> {
+  for (let n = 0; ; n++) {
+    try {
+      return await shell.trashItem(dir);
+    } catch (e) {
+      if (!fs.existsSync(dir)) return;
+      if (n >= 5) return log('warn', `scratch folder kept: ${(e as Error).message}`);
+      await new Promise((r) => setTimeout(r, 2_000 + n * 2_000));
+    }
+  }
+}
 
 if (!app.requestSingleInstanceLock()) app.quit();
 attachments.registerScheme();
@@ -300,7 +316,7 @@ function writePicked(file: string, data: string | Buffer): string | null {
     fs.writeFileSync(file, data);
     return file;
   } catch (e) {
-    dialog.showErrorBox('Could not save the file', `${(e as Error).message}\n\nIf it is open in another program, close it there or pick another name.`);
+    watchdog.during(() => dialog.showErrorBox('Could not save the file', `${(e as Error).message}\n\nIf it is open in another program, close it there or pick another name.`));
     return null;
   }
 }
@@ -826,7 +842,7 @@ function settleDefault(): void {
   // Turned off since, whoever is signed in to what: it stayed the default, and new threads went to Claude unsaid. The window says the new one.
   if (!def?.enabled) {
     const lately = store.threads().filter((t) => t.projectId !== KIP && t.sessionId).sort((a, b) => b.updatedAt - a.updatedAt).map((t) => t.provider ?? 'claude');
-    const to = insteadOf(store.providers(), s.claudeOut, lately);
+    const to = insteadOf(store.providers(), s.claudeOut, lately, [def && serviceOf(def), s.defaultLeft]);
     if (!to) return;
     settled = `${to.id}::${startModel(to)}`;
     store.saveSettings({ defaultProvider: to.id, defaultModel: startModel(to) });
@@ -838,7 +854,7 @@ function settleDefault(): void {
   // Nor one whose key was refused since: it answers nothing until the person pastes another.
   const locked = !!def?.keyRefused && settled === `${s.defaultProvider}::${s.defaultModel}`;
   if (!s.claudeOut || (def?.enabled && def.kind !== 'claude' && !mute && !locked)) return;
-  const on = store.providers().filter((p) => p.enabled && p.kind !== 'claude' && !p.keyRefused && (p.kind === 'acp' || (p.models ?? []).some((m) => m !== 'auto')));
+  const on = store.providers().filter((p) => p.enabled && p.kind !== 'claude' && !p.keyRefused && serviceOf(p) !== s.defaultLeft && (p.kind === 'acp' || (p.models ?? []).some((m) => m !== 'auto')));
   const p = mute && !locked ? def : on.find((x) => x.kind === 'acp') ?? on.find((x) => x.id !== 'free') ?? on[0];
   if (!p) return;
   settled = `${p.id}::${p.kind === 'acp' ? '' : p.id === 'free' ? 'auto' : firstModel(p)}`;
@@ -1060,7 +1076,7 @@ function readyNow(): string[] {
   return store
     .providers()
     .filter((p) => {
-      if (!p.enabled || (p.kind === 'claude' && store.settings().claudeOut)) return false;
+      if (!p.enabled || (p.kind === 'claude' && store.settings().claudeOut) || breaker.accountHeld(p.id)) return false;
       const who = kip.pickAgent(p.id);
       return typeof who !== 'string' && !breaker.outOf(who.provider, who.model);
     })
@@ -1076,10 +1092,13 @@ function refuseIfOut(o: { provider: string; model: string }, agents = true): voi
   const ready = readyNow();
   throw new Error(`${runner.modelLabel(`${o.provider}::${o.model}`)} is out (${outWords(b)}) until about ${whenAt(b.until)}. ${ready.length ? `Ready now: ${ready.join(', ')}. Use one of them, or try again then.` : 'No other AI that is on is ready. Try again then.'}`);
 }
-/** A thread started for the person, not by them. */
-async function startUnattended(pid: string, o: NewThread, lead?: string): Promise<ThreadMeta> {
+/** A thread started for the person, not by them. `byHand`: they picked the AI themselves (Reassign in the team bar). */
+async function startUnattended(pid: string, o: NewThread, lead?: string, byHand = false): Promise<ThreadMeta> {
   // A run's threads never move to another agent (runner.ts, nextBackup).
   refuseIfOut(o, !lead || !automations.inRun(lead));
+  // Kip or a lead asking for the other account while one is out: that switch is the person's (shared/accounts.ts).
+  const no = byHand || (lead && store.thread(lead)?.provider === o.provider) ? null : breaker.handOnly(o.provider);
+  if (no) throw new Error(`Not started: ${no}`);
   const t = await startThread(pid, o);
   // A teammate of an automation run gets that run's limits instead (automations.adopt).
   if (!lead || !automations.inRun(lead)) watchUnattended(t.id, true);
@@ -2767,7 +2786,7 @@ function registerIpc(): void {
     try {
       fs.mkdirSync(dir, { recursive: true });
     } catch (err) {
-      dialog.showErrorBox('Kip cannot write to that folder', `Pick another one.\n\n${(err as Error).message}`);
+      watchdog.during(() => dialog.showErrorBox('Kip cannot write to that folder', `Pick another one.\n\n${(err as Error).message}`));
       return homeView();
     }
     store.setHomeDir(dir);
@@ -3063,7 +3082,7 @@ function registerIpc(): void {
     // A scratch chat's last thread takes its project with it, and its folder goes to the bin (only a folder the app made).
     if (proj?.scratch && !store.threads().some((x) => x.projectId === proj.id)) {
       store.removeProject(proj.id);
-      if (store.madeForScratch(proj.path) && fs.existsSync(proj.path)) void shell.trashItem(proj.path).catch((e: Error) => log('warn', `scratch folder kept: ${e.message}`));
+      if (store.madeForScratch(proj.path) && fs.existsSync(proj.path)) void binned(proj.path);
     }
     review.onThreadRemoved(tid);
     goal.onThreadRemoved(tid);
@@ -3374,6 +3393,8 @@ function registerIpc(): void {
   ipcMain.handle('thread:mcp', (_e, tid: string) => runner.mcpStatus(tid));
   ipcMain.handle('thread:model', (_e, tid: string, model: string) => runner.setModel(tid, model));
   ipcMain.handle('thread:effort', (_e, tid: string, effort: Effort) => runner.setEffort(tid, effort));
+  // The window only: no automation, Kip, phone or CLI route to it.
+  ipcMain.handle('thread:ultra', (_e, tid: string, on: boolean) => runner.setUltra(tid, on === true));
   ipcMain.handle('thread:auto', (_e, tid: string, on: boolean) => runner.setAuto(tid, !!on));
   ipcMain.handle('route:preview', (_e, text: string) => route.preview(String(text ?? '').slice(0, 20_000)));
   // Token use: the skills a thread could see, and whether PowerShell can go.
@@ -3816,7 +3837,7 @@ function registerIpc(): void {
     // Linked computers are added and removed by linking (link:pair, link:remove), never by a save.
     // The Claude Code build is a program the app runs: picked in a file dialog (settings:pickClaude). Free gateways and
     // their models go through free:addCustom, free:save and free:order, which check them.
-    const { trustedSetup: _t, trustedCommands: _c, trustedRuns: _tr, checks: _ck, templates: _tp, browserProfiles: _bp, dictationProgram: _dp, dictationModel: _dm, piperProgram: _pp, piperModel: _pm, linkPeers: _lp, discordNames: _dn, dbConnections: _db, pricedModels: _pm2, agentGuess: _ag, pricesAt: _pa, claudePath: _cp, editorId: _ei, freeCustom: _fc, freeSources: _fs, freeOrder: _fo, gitlabHost: _gh, opRefs: _or, agentLimitsOff: _al, modelsSeen: _ms, newModels: _nm, ...patch } = raw;
+    const { trustedSetup: _t, trustedCommands: _c, trustedRuns: _tr, checks: _ck, templates: _tp, browserProfiles: _bp, dictationProgram: _dp, dictationModel: _dm, piperProgram: _pp, piperModel: _pm, linkPeers: _lp, discordNames: _dn, dbConnections: _db, pricedModels: _pm2, agentGuess: _ag, pricesAt: _pa, claudePath: _cp, editorId: _ei, freeCustom: _fc, freeSources: _fs, freeOrder: _fo, gitlabHost: _gh, opRefs: _or, agentLimitsOff: _al, defaultLeft: _dl, modelsSeen: _ms, newModels: _nm, ...patch } = raw;
     // The person's own GitLab is an address a token goes to: gitlab:set, from the window.
     void _gh;
     // A project's checks are commands: checks:set, from the window.
@@ -3825,6 +3846,9 @@ function registerIpc(): void {
     void _or;
     // Reading another program's files, or asking a service about a key: limits:setSource, from the window.
     void _al;
+    void _dl;
+    // The person picked: nothing left to hold back.
+    if (patch.defaultProvider && store.settings().defaultLeft) store.saveSettings({ defaultLeft: undefined });
     void _cp;
     void _fc;
     void _fs;
@@ -4013,6 +4037,8 @@ function registerIpc(): void {
     if (p.kind === 'endpoint' && p.baseUrl) p = { ...p, baseUrl: withScheme(p.baseUrl) };
     // Another address: what the last one said about the key no longer holds.
     if (p.keyRefused && was?.baseUrl !== p.baseUrl) p = { ...p, keyRefused: undefined };
+    // An account is made, named and tied to its folder by accounts:* alone.
+    p = { ...p, accountOf: was?.accountOf, ...(was?.accountOf ? { name: was.name, command: was.command, args: was.args, env: was.env } : {}) };
     store.saveProvider(p);
     learnPrices();
     settleDefault();
@@ -4034,12 +4060,41 @@ function registerIpc(): void {
     return providers.views();
   });
   ipcMain.handle('providers:remove', (_e, pid: string) => {
+    // Its folder goes too, after its own question: accounts:remove.
+    if (store.provider(pid)?.accountOf) return providers.views();
     for (const t of store.threads().filter((t) => t.provider === pid)) runner.drop(t.id);
     store.removeProvider(pid);
     settleDefault();
     win?.webContents.send('settings:changed', store.settings());
     agentmodels.forget(pid);
     return providers.views();
+  });
+  // More than one account of one service (accounts.ts): from the window only, and switched by hand only.
+  ipcMain.handle('accounts:add', (e, service: string, label: string) => {
+    const r = inWindow(e) ? accounts.add(service, label) : { error: ONLY_WINDOW };
+    return { error: 'error' in r ? r.error : null, id: 'id' in r ? r.id : null, providers: providers.views() };
+  });
+  ipcMain.handle('accounts:rename', (e, pid: string, label: string) => {
+    const error = inWindow(e) ? accounts.rename(pid, label) : ONLY_WINDOW;
+    if (!error) void refreshAgents(true);
+    return { error, providers: providers.views() };
+  });
+  ipcMain.handle('accounts:remove', async (e, pid: string) => {
+    const p = store.provider(String(pid));
+    if (!inWindow(e) || !p?.accountOf) return { error: inWindow(e) ? 'That is not an added account.' : ONLY_WINDOW, providers: providers.views() };
+    for (const t of store.threads().filter((x) => x.provider === p.id)) runner.drop(t.id);
+    // Gone first, so nothing starts in the folder while it is deleted.
+    store.removeProvider(p.id);
+    breaker.clear(p.id);
+    agentmodels.forget(p.id);
+    const s = store.settings();
+    store.saveSettings({ failover: s.failover.filter((k) => !k.startsWith(`${p.id}::`)), ...(s.share ? { share: { ...s.share, ais: s.share.ais.filter((x) => x !== p.id) } } : {}), agentLimitsOff: s.agentLimitsOff?.filter((x) => x !== p.id) });
+    settleDefault();
+    win?.webContents.send('settings:changed', store.settings());
+    void refreshAgents(true);
+    const error = await accounts.clear(p);
+    if (error) log('warn', `account folder: ${error}`);
+    return { error, providers: providers.views() };
   });
   ipcMain.handle('providers:setKey', (_e, pid: string, key: string | null) => {
     secrets.set(`key:${pid}`, key?.trim() || null);
@@ -4166,6 +4221,7 @@ function startPresence(): void {
 
 app.whenReady().then(async () => {
   applog.init();
+  watchdog.start(applog.folder(), log);
   // index.json or secrets.json held by another program (a backup tool, an indexer): wait a little, then say so and quit.
   // Never go on with an empty index, which the first save would write over the real one.
   // A missing index gives fresh settings, which name no pictures: that is no reason to delete them (sweep below).
@@ -4179,6 +4235,7 @@ app.whenReady().then(async () => {
       break;
     } catch (e) {
       if (i >= 4) {
+        watchdog.stop();
         dialog.showErrorBox('Kip Agent', `${(e as Error).message}\n\nClose the program that holds it and start Kip Agent again.`);
         app.exit(1);
         return;
@@ -4261,7 +4318,7 @@ app.whenReady().then(async () => {
       // Any agent can review: another one runs in its own read-only mode, and what it asks to change is refused (acp.ts).
       const own = store.provider(parent.provider ?? 'claude');
       const use = prov?.enabled ? { id: prov.id, model: i < 0 ? pick : pick.slice(i + 2) } : { id: own?.id ?? 'claude', model: parent.model };
-      const t = store.cloneThread(parent, { sessionId: undefined, title, mode: 'plan', reviewOf: parent.id, auto: false, context: undefined, queue: undefined, queuePaused: undefined, pr: undefined, crew: undefined, sideId: undefined, turnSnap: undefined, settledAt: undefined, setup: undefined, sandboxed: undefined, sandboxOff: undefined, memBlock: undefined, smallCode: undefined, agent: undefined, reping: undefined, folder: parent.folder });
+      const t = store.cloneThread(parent, { sessionId: undefined, title, mode: 'plan', reviewOf: parent.id, auto: false, context: undefined, queue: undefined, queuePaused: undefined, pr: undefined, crew: undefined, sideId: undefined, turnSnap: undefined, settledAt: undefined, setup: undefined, sandboxed: undefined, sandboxOff: undefined, memBlock: undefined, smallCode: undefined, agent: undefined, reping: undefined, ultra: undefined, ultraOut: undefined, folder: parent.folder });
       return setUpThread(t, use.id, use.model, 'plan');
     },
     send: (tid, text) => queue.submit(tid, text, [], 'queue'),
@@ -4394,6 +4451,7 @@ app.whenReady().then(async () => {
     );
   }
   runner.useCapped(capWhy);
+  runner.useSpending(() => store.settings().spendCap && pushLimits());
   runner.useOwnSeen((names) => {
     const have = store.settings().ownMcpSeen ?? [];
     const fresh = names.filter((n) => !have.includes(n));
@@ -4477,7 +4535,7 @@ app.whenReady().then(async () => {
       if (!runner.isRunning(tid)) watchUnattended(tid, false);
       return queue.submit(tid, text, [], 'queue', true, true);
     },
-    settle: (tid) => settle.settle(tid).catch((e: Error) => `Not settled: ${e.message.replace(/^Stop the agent first\.$/, 'the agent is still working. Settle it when it finishes.')}`),
+    settle: (tid) => settle.settle(tid).catch((e: Error) => `Not archived: ${e.message.replace(/^Stop the agent first\.$/, 'the agent is still working. Archive it when it finishes.')}`),
     log,
   });
   servers.init({
@@ -4856,7 +4914,7 @@ app.whenReady().then(async () => {
     log,
   });
   crew.init({
-    newThread: (lead, o) => startUnattended(lead.projectId, o, lead.id),
+    newThread: (lead, o, byHand) => startUnattended(lead.projectId, o, lead.id, byHand),
     tell: (tid, text) => queue.submit(tid, text, [], 'queue', true),
     interrupt: (tid) => runner.interrupt(tid),
     isRunning: (tid) => runner.isRunning(tid),
@@ -4959,7 +5017,7 @@ app.whenReady().then(async () => {
     fence: automations.fence,
     tryOut: widgets.tryOut,
   });
-  kipset.init({ settings: () => store.settings(), save: (patch) => saveFromApp?.(patch), pick: kip.pickAgent });
+  kipset.init({ settings: () => store.settings(), save: (patch) => saveFromApp?.(patch), pick: kip.pickAgent, other: (a, b) => a !== b && !!breaker.handOnly(b, a) });
   kip.init({
     confirm: (tid, tool, input, reason) => (store.provider(store.thread(tid)?.provider ?? 'claude')?.kind === 'acp' ? acp.confirm : runner.confirm)(tid, tool, input, reason),
     scratch: () => {
@@ -4986,6 +5044,13 @@ app.whenReady().then(async () => {
     },
     send: (tid, text) => runner.send(tid, text),
     interrupt: (tid) => runner.interrupt(tid),
+    archive: (tid) => settle.settle(tid),
+    unarchive: (tid) => settle.unsettle(tid),
+    pin: (tid, on) => {
+      const m = store.updateThread(tid, { pinned: on });
+      if (m) emit({ type: 'meta', threadId: tid, meta: { ...m } });
+      dock.push();
+    },
     isRunning: (tid) => runner.isRunning(tid),
     rows: limitList,
     open: openThread,
@@ -5132,6 +5197,7 @@ app.whenReady().then(async () => {
   log('error', `start-up: ${e?.stack ?? String(e)}`);
   // With no window the app would sit there unseen and keep the next start from opening one.
   if (win || quitting) return;
+  watchdog.stop();
   dialog.showErrorBox('Kip Agent', `Kip Agent could not start: ${e?.message ?? String(e)}\n\nStart it again. If it keeps happening, restart the computer.`);
   app.exit(1);
 });

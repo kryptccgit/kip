@@ -53,7 +53,7 @@ Kip Agent is a harness, not a model: you bring the AI, and it gives each one the
    - a plan you already pay for: Antigravity, Claude, Codex (ChatGPT), Copilot, Gemini and others, each with its own sign-in
    - free models (Kilo Gateway needs no key; eleven other services take a free key)
    - a model on your own machine through Ollama, LM Studio or llama-server
-   - a key for OpenRouter, OpenAI, Groq, xAI, DeepSeek, Kimi, Z.ai or MiniMax
+   - a key for OpenRouter, OpenAI, Google (Gemini), Groq, xAI, DeepSeek, Kimi, Z.ai, MiniMax, Mistral, Qwen, Cerebras, Together AI or Fireworks AI
 3. **Turn on other agents if you use them.** Settings, Agent programs: Codex, Gemini CLI, GitHub Copilot, OpenCode, Antigravity, Qwen Code, Grok Build, Krypt Code, or any agent that speaks the Agent Client Protocol. Each keeps its own sign-in.
 4. **Add a project.** A project is a folder on disk, or one of your GitHub repositories: link GitHub in Plugins with GitHub Desktop, git's sign-in, the GitHub CLI or a token. Start a thread in it and type what you want done.
 5. **Choose how careful.** Every thread has a mode: Ask first, Edit freely, Auto, Plan first or Full access. Start on Ask first and loosen it when you trust the work.

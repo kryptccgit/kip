@@ -41,6 +41,8 @@ const APP_FONT: Record<Exclude<LookFont, 'own'>, string> = {
   outfit: `Outfit, ${SYSTEM}`,
   lora: "Lora, Georgia, Cambria, 'Noto Serif', serif",
   oxanium: `Oxanium, ${SYSTEM}`,
+  marcellus: "Marcellus, Georgia, Cambria, 'Noto Serif', serif",
+  rajdhani: `Rajdhani, ${SYSTEM}`,
   pixel: `'Pixelify Sans', ${SYSTEM}`,
   rounded: "ui-rounded, 'SF Pro Rounded', Nunito, 'Varela Round', 'Arial Rounded MT Bold', 'Segoe UI Variable Display', Candara, system-ui, sans-serif",
   serif: "ui-serif, 'New York', 'Iowan Old Style', 'Sitka Text', Georgia, Cambria, 'Noto Serif', serif",
@@ -166,7 +168,7 @@ export function lookVars(l: Look, light = false): { vars: Record<string, string>
 }
 
 /** How bright a moving backdrop gets, as a share of its brightest colour: measured on its frames, all but the brightest hundredth. */
-const LIT: Record<LiveBackdrop, number> = { aurora: 0.9, mesh: 1.2, stars: 0.5, warp: 1.1, waves: 0.8, rain: 0.6, particles: 0.35, grid: 1, embers: 0.9, bubbles: 0.86 };
+const LIT: Record<LiveBackdrop, number> = { aurora: 0.9, mesh: 1.2, stars: 0.5, warp: 1.1, waves: 0.8, rain: 0.6, particles: 0.35, grid: 1, embers: 0.9, bubbles: 0.86, marble: 0.5, blossom: 1.05, city: 0.75 };
 /** Those with small white lights, which stand between letters like dots and accents. */
 const SPARKS = new Set<LiveBackdrop>(['stars', 'warp', 'rain', 'particles', 'embers']);
 /** Brightest a surface may get, 0 to 255, with light text on it. */

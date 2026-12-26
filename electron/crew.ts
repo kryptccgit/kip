@@ -50,8 +50,8 @@ const FROM_LEAD = 'Message from "';
 const MAX_ROUNDS = 6;
 
 export interface Deps {
-  /** A new thread in the lead's project, on this agent, model and mode. `share`: it works in this worktree, the lead's. */
-  newThread(lead: ThreadMeta, o: { provider: string; model: string; mode: PermissionMode; worktree: boolean; picked?: boolean; share?: ThreadMeta['worktree'] }): Promise<ThreadMeta>;
+  /** A new thread in the lead's project, on this agent, model and mode. `share`: it works in this worktree, the lead's. `byHand`: the person picked the agent. */
+  newThread(lead: ThreadMeta, o: { provider: string; model: string; mode: PermissionMode; worktree: boolean; picked?: boolean; share?: ThreadMeta['worktree'] }, byHand?: boolean): Promise<ThreadMeta>;
   /** A message for a thread: now if it is idle, else after its turn. */
   tell(tid: string, text: string): Promise<void>;
   interrupt(tid: string): Promise<void>;
@@ -812,7 +812,7 @@ export async function reassign(tid: string, agent: string): Promise<ThreadMeta> 
   let t: ThreadMeta;
   try {
     const own = !!old.worktree && old.worktree.path !== lead.worktree?.path;
-    t = await deps.newThread(lead, { ...who, mode: teammateMode(lead), worktree: own, ...(own ? {} : shared(lead)) });
+    t = await deps.newThread(lead, { ...who, mode: teammateMode(lead), worktree: own, ...(own ? {} : shared(lead)) }, true);
   } catch (e) {
     // The old teammate keeps its task; an answer it gave meanwhile goes to the lead now.
     const mv = moving.get(tid);

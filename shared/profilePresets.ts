@@ -90,30 +90,6 @@ export const PRESETS: Preset[] = [
     ),
     shell: shell({ sidebar: 'hidden', topButtons: false, links: false, composer: 'floating' }, ['version'], ['chips', 'connectors', 'open', 'usage']),
   }),
-  preset('mission', 'Mission control', 'Every number and every agent on one screen, a menu on top.', ['#0EA5E9', '#F59E0B'], {
-    look: look({ ...own('#0EA5E9', '#38BDF8', '#F59E0B'), appFont: 'grotesk', readFont: 'app', backdrop: 'cool', glass: 'solid', width: 'wide', surface: '#0B1219', round: 0.6 }),
-    homes: homes(
-      screen('home', 'Dashboard', [
-        ['status', 0, 0, 6, 5],
-        ['limits', 6, 0, 10, 5],
-        ['usage', 16, 0, 8, 5, { opts: { days: 1 } }],
-        ['ask', 0, 5, 12, 7],
-        ['pickup', 12, 5, 12, 11],
-        ['chart', 0, 12, 12, 8],
-        ['automations', 12, 16, 6, 9],
-        ['brain', 18, 16, 6, 9],
-        ['projects', 0, 20, 12, 5],
-      ]),
-      screen('home2', 'Numbers', [
-        ['usage', 0, 0, 8, 5, { title: 'Today', opts: { days: 1 } }],
-        ['usage', 8, 0, 8, 5, { title: 'This week', opts: { days: 7 } }],
-        ['usage', 16, 0, 8, 5, { title: 'This month', opts: { days: 30 } }],
-        ['chart', 0, 5, 24, 10],
-        ['limits', 0, 15, 24, 6],
-      ]),
-    ),
-    shell: shell({ rail: 'top', names: true }),
-  }),
   preset('studio', 'Studio', 'The sidebar on the right, a desk of notes and folders.', ['#F472B6', '#FBBF24'], {
     look: look({ ...own('#F472B6', '#FB923C', '#FBBF24'), bubble: 'accent', hover: 'lift', backdrop: 'warm', grid: false, codeColors: 'vivid', readFont: 'app', appFont: 'system', bg: bg({ kind: 'live', live: 'mesh', colors: ['#3B1D3A', '#4A2A1A', '#1F2A44'], speed: 0.4, dim: 0.35 }), surface: '#171216', solid: 0.8, blur: 18, round: 1.2 }),
     homes: homes(
@@ -203,6 +179,48 @@ export const PRESETS: Preset[] = [
       ]),
     ),
     shell: shell({ sidebar: 'right', rail: 'top', names: true, panels: 'left' }),
+  }),
+  preset('olympus', 'Olympus', 'White marble and gold, columns at the sides, letters cut in stone.', ['#D9B45B', '#8A6A2A'], {
+    look: look({ mode: 'light', ...own('#8F6A1E', '#B08A34', '#3F6290'), appFont: 'marcellus', readFont: 'app', readSize: 1.05, enter: 'fade', grid: false, grain: false, bubble: 'outline', bg: bg({ kind: 'live', live: 'marble', colors: ['#1C1914', '#C9C2B4', '#D9A93A'], speed: 0.6, dim: 0 }), ink: '#2A2418', surface: '#FBF9F4', solid: 0.82, blur: 14, round: 0.3 }),
+    homes: homes(
+      screen('home', 'Temple', [
+        ['title', 5, 3, 14, 3, { opts: { align: 'center' } }],
+        ['ask', 5, 7, 14, 7],
+        ['actions', 5, 14, 14, 2],
+        ['threads', 5, 17, 7, 10],
+        ['note', 12, 17, 7, 10],
+      ]),
+    ),
+    shell: shell({ sidebar: 'hidden', rail: 'top', names: true, composer: 'floating' }),
+  }),
+  preset('hanami', 'Hanami', 'An anime evening: a low sun, soft clouds, petals on the wind.', ['#FF8FB8', '#8E7BFF'], {
+    look: look({ ...own('#FF7EB0', '#C08BFF', '#7CC4FF'), appFont: 'rounded', readFont: 'app', enter: 'rise', hover: 'grow', bubble: 'accent', backdrop: 'warm', grid: false, grain: false, codeColors: 'vivid', bg: bg({ kind: 'live', live: 'blossom', colors: ['#FF9DB5', '#9A6BC9', '#2B2568', '#FFD9A0'], speed: 0.9, dim: 0.15 }), ink: '#FFF3F8', surface: '#1C1430', solid: 0.72, blur: 18, round: 1.9 }),
+    homes: homes(
+      screen('home', 'Home', [
+        ['title', 1, 1, 14, 3],
+        ['kip', 18, 0, 4, 5],
+        ['ask', 1, 5, 14, 7],
+        ['actions', 1, 12, 14, 2],
+        ['pickup', 1, 15, 14, 11],
+        ['calendar', 16, 6, 7, 9],
+      ]),
+    ),
+    shell: shell({ rail: 'bottom', names: true, composer: 'floating' }),
+  }),
+  preset('cyberpunk', 'Cyberpunk', 'Acid yellow and cyan over a city in the rain. Sharp corners.', ['#FCEE0A', '#00E5FF'], {
+    look: look({ ...own('#FCEE0A', '#FFD000', '#00E5FF'), appFont: 'rajdhani', readFont: 'app', readSize: 1.05, enter: 'slide', hover: 'glow', pace: 1.5, bubble: 'outline', replies: 'card', backdrop: 'black', grid: false, codeColors: 'vivid', bg: bg({ kind: 'live', live: 'city', colors: ['#FCEE0A', '#00E5FF', '#FF2A5F', '#0B1A3A'], speed: 1, dim: 0.2 }), ink: '#F4FBFF', surface: '#0A0D16', solid: 0.82, blur: 8, round: 0 }),
+    homes: homes(
+      screen('home', 'Home', [
+        ['text', 1, 0, 14, 3, { opts: { text: 'WAKE UP. SHIP IT.', size: 48, color: '#FCEE0A' } }],
+        ['clock', 16, 0, 7, 4, { opts: { seconds: true } }],
+        ['ask', 1, 4, 14, 7, { card: 'solid' }],
+        ['status', 16, 5, 7, 4, { card: 'solid' }],
+        ['limits', 16, 10, 7, 5, { card: 'solid' }],
+        ['pickup', 1, 12, 14, 11, { card: 'solid' }],
+        ['chart', 16, 16, 7, 7, { card: 'solid' }],
+      ]),
+    ),
+    shell: shell({ rail: 'top', names: true }),
   }),
 ];
 

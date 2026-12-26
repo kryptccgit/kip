@@ -253,7 +253,8 @@ export function ModelsTab() {
   const freeProvider = providers.find((p) => p.id === 'free');
   const endpoints = providers.filter((p) => p.kind === 'endpoint' && p.id !== 'free');
   const local = endpoints.filter((p) => p.local);
-  const hosted = endpoints.filter((p) => !p.local);
+  // In order of name: none goes first.
+  const hosted = endpoints.filter((p) => !p.local).sort((a, b) => a.name.localeCompare(b.name));
   /** The server just added: its card opens, so its address and what it speaks are seen. */
   const [added, setAdded] = useState('');
   const addCustom = async (localServer: boolean, openai = false): Promise<void> => {

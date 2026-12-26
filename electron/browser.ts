@@ -706,9 +706,16 @@ export function start(d: BrowserDeps): void {
       });
     }
   };
+  // Taken for a moment when a frozen copy of the app is still being closed: asked again, or Chrome stayed off until the next start.
+  let said = false;
   server.on('error', (e) => {
-    listening = false;
-    deps.log('warn', `Chrome can't connect: port ${PORT} is taken (${(e as Error).message})`);
+    // One connection that failed (no file handles left) leaves the port held: nothing to ask for again.
+    const mine = server;
+    listening = !!mine?.listening;
+    if (listening || !mine) return void deps.log('warn', `Chrome bridge: ${(e as Error).message}`);
+    if (!said) deps.log('warn', `Chrome can't connect: port ${PORT} is taken (${(e as Error).message}). Trying again every 10 s.`);
+    said = true;
+    setTimeout(() => server === mine && !mine.listening && mine.listen(PORT, '127.0.0.1'), 10_000).unref();
     deps.onChange(status());
   });
   server.listen(PORT, '127.0.0.1', () => {

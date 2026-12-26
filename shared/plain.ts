@@ -88,7 +88,7 @@ const quoted = (s: string): string => `"${s.length > 80 ? `${s.slice(0, 79)}…`
  * An approval away from its thread. `line` is what the tool is called when nothing better is known, `automations` the
  * list an automation is named from. The title reads after "Wants to:".
  */
-export function askWords(a: { tool: string; kind?: string; title?: string; input: Record<string, unknown>; /** The thread's folder. */ cwd?: string }, line: string, automations: Array<Pick<Automation, 'id' | 'name' | 'schedule' | 'event' | 'hook'>> = [], clean: Clean = (s) => s): AskWords {
+export function askWords(a: { tool: string; kind?: string; title?: string; input: Record<string, unknown>; /** The thread's folder. */ cwd?: string }, line: string, automations: Array<Pick<Automation, 'id' | 'name' | 'schedule' | 'event' | 'hook'>> = [], clean: Clean = (s) => s, threads: Titled[] = []): AskWords {
   const i = a.input;
   const mcp = a.tool.startsWith('mcp__');
   const fields = (of: Record<string, unknown> = i): string => plainFields(cleanFields(of, clean) as Record<string, unknown>).map(([k, v]) => `${k}: ${v}`).join('\n');
@@ -109,6 +109,7 @@ export function askWords(a: { tool: string; kind?: string; title?: string; input
     if (a.tool === 'mcp__krypt__create_automation') return done('Set up an automation', fields());
     if (a.tool === 'mcp__krypt__change_settings') return done('Change settings', fields(settingFields(i)));
     if (a.tool === 'mcp__krypt__change_look') return done('Change how the app looks', fields(lookFields(i)));
+    if (a.tool === 'mcp__krypt__organize_threads') return done('Tidy threads', clean(tidyLines(i, threads).join('\n')));
     if (it) {
       // By its name in place of a piece of its id, and with its times: two can share a name.
       const { automation: _id, ...rest } = i;
@@ -153,5 +154,21 @@ export function lookFields(i: Record<string, unknown>): Record<string, unknown> 
   };
 }
 
+type Titled = { id: string; title: string };
+/** What Kip wants done to each thread, by its name: eight letters of an id say nothing to the person who answers. */
+export function tidyLines(i: Record<string, unknown>, threads: Titled[]): string[] {
+  const rows = Array.isArray(i.threads) ? (i.threads as Array<Record<string, unknown> | null>) : [];
+  return rows.filter((r) => !!r).map((r) => {
+    const ref = String(r!.thread ?? '');
+    const t = ref ? threads.find((x) => x.id === ref) ?? threads.find((x) => x.id.startsWith(ref)) : undefined;
+    const does = [
+      r!.archived === true ? 'Archive' : r!.archived === false ? 'Bring back' : '',
+      r!.pinned === true ? 'Pin' : r!.pinned === false ? 'Unpin' : '',
+      r!.title ? 'Rename' : '',
+    ].filter(Boolean);
+    return `${does.join(', ') || 'Leave'} ${quoted(t?.title ?? ref)}${r!.title ? ` to ${quoted(String(r!.title))}` : ''}`;
+  });
+}
+
 /** A call of Kip's whose input is nested or by inner names, as an approval card shows it. Others: as they are. */
-export const askFields = (tool: string, input: Record<string, unknown>): Record<string, unknown> => (tool === 'mcp__krypt__change_look' ? lookFields(input) : tool === 'mcp__krypt__change_settings' ? settingFields(input) : input);
+export const askFields = (tool: string, input: Record<string, unknown>, threads: Titled[] = []): Record<string, unknown> => (tool === 'mcp__krypt__organize_threads' ? { threads: tidyLines(input, threads).join('\n') } : tool === 'mcp__krypt__change_look' ? lookFields(input) : tool === 'mcp__krypt__change_settings' ? settingFields(input) : input);

@@ -6,7 +6,7 @@ import { FreshTip } from './FreshTip';
 import { openPlate, usePlates } from '../lib/plates';
 import { IssueLine } from './IssueModal';
 import { ContextMeter, ThreadNotes, openGoalEditor } from './ContextMeter';
-import { ArrowUp, AtSign, Check, Columns3, ListChecks, CornerDownRight, FileText, ListOrdered, Loader2, Mic, Paperclip, Pause, Pencil, Play, Slash, Square, X } from 'lucide-react';
+import { ArrowUp, AtSign, Bot, Check, Columns3, ListChecks, CornerDownRight, FileText, ListOrdered, Loader2, Mic, Paperclip, Pause, Pencil, Play, Slash, Square, X } from 'lucide-react';
 import { EFFORTS, KIP, MODES, type AgentTemplate, type CommandInfo, type OutgoingAttachment, type PromptCheck, type QueuedMessage, type SkillFile, type ThreadMeta } from '@shared/types';
 import { cls, smallUsd, timeAgo } from '../lib/format';
 import { claudeShare } from '../lib/planCost';
@@ -19,6 +19,7 @@ import { useApp } from '../state/store';
 import { hold } from '../lib/hold';
 import { useThreadPick } from '../lib/threadPick';
 import { TOKEN_PRESETS } from '@shared/tokenPresets';
+import { ULTRA_COST, ultraBar } from '@shared/ultra';
 import { ModelMenu } from './ModelMenu';
 import { PLAN_COST_NOTE, usePlanCost } from './SimpleStart';
 import { ReceiptButton } from './Receipt';
@@ -441,6 +442,7 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
   const providers = useApp((s) => s.providers);
   const prov = providers.find((p) => p.id === (meta.provider ?? 'claude'));
   const kind = prov?.kind ?? 'claude';
+  const ultraNo = ultraBar(meta, kind, prov?.name ?? 'This model');
 
   // Commands: this thread's, else the latest list another thread on the same runtime reported.
   const threads = useApp((s) => s.threads);
@@ -860,7 +862,7 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
                 : side && !beside
                   ? 'Ask about the thread. It keeps working.'
                   : meta.settledAt
-                  ? 'Settled. A new message brings this thread back.'
+                  ? 'Archived. A new message brings this thread back.'
                   : meta.projectId === KIP
                   ? 'Ask Kip: start a thread on something, check on one, or say what is waiting'
                   : 'Ask for a change, a fix, a review…  / for commands, @ for files'
@@ -969,6 +971,23 @@ function ComposerImpl({ meta, running, side = false, beside = false }: { meta: T
             )}
             {kind === 'claude' && !simple && !(autoOn && routing?.autoEffort) && (
               <Select title="Effort: how hard the model thinks" value={meta.effort} onChange={(v) => void window.krypt.setEffort(meta.id, v)} options={EFFORTS.map((e) => ({ value: e, label: `Effort ${e}` }))} />
+            )}
+            {(!simple || meta.ultra) && (
+              <button
+                onClick={() => {
+                  const on = !meta.ultra || !!ultraNo;
+                  void window.krypt.setUltra(meta.id, on).then((no) => {
+                    if (no) toast('warn', no);
+                    else if (on) toast('ok', 'Ultracode is on for this thread. It runs many agents and uses your plan much faster.');
+                  });
+                }}
+                aria-pressed={!!meta.ultra && !ultraNo}
+                aria-disabled={!!ultraNo}
+                title={ultraNo ?? (meta.ultra && meta.ultraOut ? "Ultracode is on, but Claude Code can't use it with this model or your settings. Click to turn it off." : `${ULTRA_COST}${meta.ultra ? ' On. Click to turn it off.' : ''}`)}
+                className={cls('glass-chip flex h-[30px] items-center gap-1.5 rounded-lg px-2.5 text-[11px]', ultraNo ? 'text-white/30' : !meta.ultra ? 'text-krypt-muted hover:text-white' : meta.ultraOut ? 'text-amber-200' : 'text-white ring-1 ring-white/40')}
+              >
+                <Bot className="h-3.5 w-3.5" /> Ultracode
+              </button>
             )}
             {kind === 'acp' && !simple &&
               agent?.options.filter((o) => !autoHides(o) && !inMenu(o) && !isMode(o)).map((o) => (

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { shellKeeps, winsInTerminal, type KeyPress } from '../src/lib/keys';
+import { matchKey, shellKeeps, winsInTerminal, type KeyPress } from '../src/lib/keys';
 
 const ctrl = (letter: string, more: Partial<KeyPress> = {}): KeyPress => ({ key: letter, code: `Key${letter.toUpperCase()}`, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...more });
 
@@ -21,4 +21,10 @@ test('the terminal follows shortcuts the person changed', () => {
   assert.equal(shellKeeps('changes'), true);
   assert.equal(shellKeeps('changes', { changes: 'Ctrl+Shift+D' }), false);
   assert.equal(winsInTerminal(ctrl('D', { shiftKey: true }), { changes: 'Ctrl+Shift+D' }), true);
+});
+
+test('a press with no key (autofill, a text expander) is no shortcut and no error', () => {
+  const e = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false } as unknown as KeyPress;
+  assert.equal(matchKey(e, 'palette'), false);
+  assert.equal(winsInTerminal(e), false);
 });

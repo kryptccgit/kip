@@ -1,4 +1,5 @@
 import { Gift } from 'lucide-react';
+import { accountLabel } from '@shared/accounts';
 // Small marks for the services whose usage the sidebar shows (Limits in Sidebar.tsx). Each names the service it
 // stands for, as a label would: the readout is about that service's own limits. A service with no mark drawn here
 // gets its initial: a mark is drawn here only when it matches the service's own.
@@ -29,6 +30,7 @@ const PATHS: Record<string, string> = {
   openrouter: OPENROUTER,
   minimax: MINIMAX,
   moonshot: MOONSHOT,
+  google: SPARKLE,
 };
 const NAMES: Record<string, string> = {
   claude: 'Claude',
@@ -42,6 +44,12 @@ const NAMES: Record<string, string> = {
   moonshot: 'Kimi',
   minimax: 'MiniMax',
   zai: 'Z.ai',
+  google: 'Google',
+  mistral: 'Mistral',
+  alibaba: 'Qwen',
+  cerebras: 'Cerebras',
+  together: 'Together AI',
+  fireworks: 'Fireworks AI',
 };
 
 export const serviceName = (id: string): string => NAMES[id] ?? id;
@@ -57,7 +65,8 @@ export function ServiceLogo({ id, size = 14, name }: { id: string; size?: number
     );
   return (
     <span className="font-bold uppercase leading-none" style={{ fontSize: size * 0.8 }} aria-hidden>
-      {(name ?? serviceName(id)).charAt(0)}
+      {/* "Codex (Work)" is W: the service's mark would make two accounts look the same. */}
+      {accountLabel(name ?? serviceName(id)).charAt(0)}
     </span>
   );
 }

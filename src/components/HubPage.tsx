@@ -7,7 +7,7 @@ import { useEscape } from './ui';
 import { TopButtons } from './HomeTop';
 import { PluginsSection } from './PluginsPage';
 import { SettingsSection } from './SettingsModal';
-import { SettingsOverview } from './SettingsOverview';
+import { SettingsOverview, SettingsSearch } from './SettingsOverview';
 import { LIST, OVERVIEW, RAIL_PAGES, SIMPLE_NAV, SIMPLE_HOME, itemOf, type HubId, type HubItem } from './hubNav';
 import { SimpleSettings } from './settings/SimpleSettings';
 import { ExperienceSwitch } from './SimpleStart';
@@ -109,7 +109,7 @@ export function HubPage() {
             {cur === 'plugins' ? (
               <PluginsSection />
             ) : (
-              <>
+              <SettingsSearch at={cur} go={go} focus={cur === 'overview' && !simple}>
                 {simple && cur !== 'overview' && !SIMPLE_NAV.some((g) => g.items.some((i) => i.id === cur)) && (
                   <button onClick={() => go('overview')} className="mb-2 flex items-center gap-1 text-xs font-semibold text-white/55 hover:text-white">
                     <ChevronLeft className="h-3.5 w-3.5" /> Back to your settings
@@ -126,7 +126,7 @@ export function HubPage() {
                   </div>
                 )}
                 {cur === 'overview' ? simple ? <SimpleSettings /> : <SettingsOverview go={go} /> : <SettingsSection tab={cur} />}
-              </>
+              </SettingsSearch>
             )}
           </div>
         </div>

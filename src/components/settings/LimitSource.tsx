@@ -19,9 +19,10 @@ export function LimitSource({ id }: { id: string }) {
   const [list, setList] = useState<LimitSourceView[] | null>(known);
   useEffect(() => {
     subs.add(setList);
-    if (!known) void window.krypt.limitSources().then(put);
+    // Also for an account added since the list was read.
+    if (!known?.some((x) => x.id === id)) void window.krypt.limitSources().then(put);
     return () => void subs.delete(setList);
-  }, []);
+  }, [id]);
   const s = list?.find((x) => x.id === id);
   if (!s) return null;
   return (

@@ -102,7 +102,8 @@ export function given(meta: ThreadMeta, cwd: string | null | undefined): Skill[]
   if (!plain(meta)) return [];
   const pick = Array.isArray(meta.template?.skills) ? meta.template.skills : store.settingsFor(meta).threadSkills;
   if (Array.isArray(pick) && !pick.length) return [];
-  const own = isAcp(meta) ? OWN[meta.provider ?? ''] : CLAUDE;
+  // An added Codex account starts without what ~/.codex holds (accounts.ts), so those are not handed to it here either.
+  const own = isAcp(meta) ? OWN[store.provider(meta.provider ?? '')?.accountOf ?? meta.provider ?? ''] : CLAUDE;
   const want = Array.isArray(pick) ? new Set(pick.map((s) => s.toLowerCase())) : null;
   // Opened without the project's own settings, the agent does not load the project's skills by itself either.
   const inProject = (s: Skill): boolean => !!cwd && readsNone(meta) && s.dir.startsWith(cwd + path.sep);

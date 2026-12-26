@@ -39,8 +39,10 @@ export function init(d: CenterDeps): void {
   sync();
 }
 
+let retry: ReturnType<typeof setTimeout> | undefined;
 /** Take or give back the shortcut to match the settings. Called at start and when either setting changes. */
-export function sync(): void {
+export function sync(again = 0): void {
+  clearTimeout(retry);
   if (held) globalShortcut.unregister(held);
   held = null;
   taken = false;
@@ -52,7 +54,9 @@ export function sync(): void {
   if (globalShortcut.register(key, toggle)) held = key;
   else {
     taken = true;
-    deps.log('warn', `center: ${key} is taken by another app`);
+    if (!again) deps.log('warn', `center: ${key} is taken by another app`);
+    // A copy of this app that is still closing holds it for a moment.
+    if (again < 3) retry = setTimeout(() => sync(again + 1), 10_000);
   }
 }
 
@@ -131,6 +135,7 @@ function dispose(): void {
 
 /** Quitting: give the shortcut back and drop the window. */
 export function stop(): void {
+  clearTimeout(retry);
   if (held) globalShortcut.unregister(held);
   held = null;
   dispose();

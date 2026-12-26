@@ -68,7 +68,7 @@ export function useHomeKeys(on: boolean, editing: boolean): void {
         return useApp.getState().setEditHome(false);
       }
       if (typing(el)) return;
-      const key = e.key.toLowerCase();
+      const key = (e.key ?? '').toLowerCase();
       if (ctrl && (key === 'z' || key === 'y')) {
         taken();
         return travel(key === 'z' && !e.shiftKey);

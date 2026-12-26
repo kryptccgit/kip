@@ -681,7 +681,7 @@ function ThreadPane({ view }: { view: ThreadView }) {
         )}
         {view.meta.settledAt && (
           <div className="mx-auto -mb-3 flex w-full max-w-[var(--k-read)] items-center gap-2 px-9 pt-1 text-[11px] text-white/40">
-            <ArchiveRestore className="h-3 w-3" /> Settled {timeAgo(new Date(view.meta.settledAt).toISOString())}. A new message brings it back.
+            <ArchiveRestore className="h-3 w-3" /> Archived {timeAgo(new Date(view.meta.settledAt).toISOString())}. A new message brings it back.
             <button onClick={() => void useApp.getState().unsettleThread(tid)} className="text-krypt-purple hover:text-white">
               Bring it back now
             </button>

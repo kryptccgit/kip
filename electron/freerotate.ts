@@ -88,7 +88,8 @@ function stops(meta: ThreadMeta, agentsOk: boolean, here: boolean): FreeStop[] {
   // the app's own services, draws on the same allowance.
   if (agentsOk)
     for (const q of [...store.providers()].sort((a, b) => Number(isKilo(a)) - Number(isKilo(b))))
-      if (q.kind === 'acp' && q.enabled && q.command && q.id !== pid) for (const m of agentFree(q.id)) add(`${q.id}::${m}`);
+      // Another account of the same service only where the person let work move between them.
+      if (q.kind === 'acp' && q.enabled && q.command && q.id !== pid && !(p && breaker.apart(q.id, p.id)) && !breaker.accountHeld(q.id)) for (const m of agentFree(q.id)) add(`${q.id}::${m}`);
   return out;
 }
 

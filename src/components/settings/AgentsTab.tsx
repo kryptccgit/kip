@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Loader2, Plus } from 'lucide-react';
+import { accountLabel, othersOf } from '@shared/accounts';
 import type { AgentProgramState, ProviderView, RegistryAgent } from '@shared/types';
 import { useApp } from '../../state/store';
-import { ConfirmDelete } from '../ui';
+import { ConfirmDelete, Toggle } from '../ui';
 import { LimitSource } from './LimitSource';
 import { BTN, BTN_DANGER, BTN_PRIMARY, Card, DocsLink, EnabledToggle, Heading, KeyField, Pill, joinArgs, saveProvider, splitArgs } from './parts';
 
@@ -81,13 +83,137 @@ function AgentProgram({ p }: { p: ProviderView }) {
   );
 }
 
+/** Whether threads move between the accounts by themselves at a limit. On the card of each account, once there are two. */
+function AccountSwitch({ p }: { p: ProviderView }) {
+  const on = useApp((s) => !!s.settings.accountSwitch);
+  const save = useApp((s) => s.saveSettings);
+  const service = useApp((s) => s.providers.find((x) => x.id === p.accountOf)?.name ?? p.name);
+  return (
+    <div data-account-switch className="space-y-1.5">
+      <Toggle frost on={on} onChange={(v) => void save({ accountSwitch: v })} label="Switch accounts at a limit" />
+      <div className="text-[11px] leading-relaxed text-white/45">
+        When one {service} account hits its limit, its threads carry on by themselves on your next one that is not out, before any other backup. The new account gets the conversation so far as a transcript. Off: you pick the account, in the model menu.
+      </div>
+      <div className="text-[11px] leading-relaxed text-amber-200/80">
+        Your risk: OpenAI&apos;s terms forbid getting around rate limits and do not say whether a second paid account counts. It can suspend accounts that break them.
+      </div>
+    </div>
+  );
+}
+
+/** Another ChatGPT account for Codex (electron/accounts.ts), on Codex's own card. */
+function AddAccount({ p, onAdded }: { p: ProviderView; onAdded?: (id: string) => void }) {
+  const setProviders = useApp((s) => s.setProviders);
+  const [name, setName] = useState<string | null>(null);
+  const [said, setSaid] = useState('');
+  const add = async (): Promise<void> => {
+    if (!name?.trim()) return;
+    const r = await window.krypt.accounts.add(p.id, name);
+    if (r.error) return setSaid(r.error);
+    // Before the list has it: its card reads `open` once, when it first shows.
+    if (r.id) flushSync(() => onAdded?.(r.id!));
+    setProviders(r.providers);
+    setName(null);
+    setSaid('Added. It has a card of its own under this one.');
+  };
+  return (
+    <div data-add-account className="space-y-2">
+      {name === null ? (
+        <button
+          onClick={() => {
+            setName('');
+            setSaid('');
+          }}
+          className={BTN}
+        >
+          <Plus className="mr-1 inline h-3 w-3" /> Add another account
+        </button>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <input autoFocus aria-label="Name of the account" className="input w-[200px] py-1.5 text-xs" placeholder="Name, e.g. Work" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} />
+            <button disabled={!name.trim()} onClick={() => void add()} className={BTN_PRIMARY}>
+              Add
+            </button>
+            <button onClick={() => setName(null)} className={BTN}>
+              Cancel
+            </button>
+          </div>
+          <div className="text-[11px] leading-relaxed text-white/45">
+            It gets its own sign-in, limits and conversations. It starts without the settings, skills and instructions in ~/.codex. You switch between accounts in the model menu, or let threads switch at a limit once it is added.
+          </div>
+        </>
+      )}
+      {said && (
+        <div role="status" className="text-xs text-krypt-muted">
+          {said}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** On an added account's card: what it is, its name, and removing it with its folder. */
+function AccountRows({ p }: { p: ProviderView }) {
+  const setProviders = useApp((s) => s.setProviders);
+  const toast = useApp((s) => s.toast);
+  const service = useApp((s) => s.providers.find((x) => x.id === p.accountOf)?.name ?? 'this service');
+  const now = accountLabel(p.name);
+  const [name, setName] = useState(now);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rename = async (): Promise<void> => {
+    if (!name.trim() || name.trim() === now) return setName(now);
+    const r = await window.krypt.accounts.rename(p.id, name);
+    setProviders(r.providers);
+    if (r.error) {
+      toast('warn', r.error);
+      setName(now);
+    }
+  };
+  const remove = async (): Promise<void> => {
+    setBusy(true);
+    const r = await window.krypt.accounts.remove(p.id);
+    setProviders(r.providers);
+    toast(r.error ? 'warn' : 'ok', r.error ?? `${p.name} is removed.`);
+  };
+  return (
+    <>
+      <div>
+        <div className="mb-1 text-xs font-semibold text-white/80">Name</div>
+        <input aria-label="Account name" className="input w-[200px] py-1.5 text-xs" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void rename()} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+      </div>
+      {asking ? (
+        <div role="alertdialog" aria-label={`Remove ${p.name}`} className="glass-chip space-y-2 rounded-lg px-3 py-2.5 text-xs leading-relaxed text-white/75">
+          <div>
+            Remove {p.name}? This deletes its folder: its sign-in and its {service} conversations. Threads stay here, but need another agent. Your other accounts are not touched.
+          </div>
+          <div className="flex gap-2">
+            <button disabled={busy} onClick={() => void remove()} className={BTN_DANGER}>
+              {busy && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}Remove and delete
+            </button>
+            <button disabled={busy} onClick={() => setAsking(false)} className={BTN}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setAsking(true)} className={BTN_DANGER}>
+          Remove this account
+        </button>
+      )}
+    </>
+  );
+}
+
 /** One agent's settings. `open`: shown unfolded (the first-run guide shows the one the person picked). */
-export function AgentCard({ p, open }: { p: ProviderView; open?: boolean }) {
+export function AgentCard({ p, open, onAdded }: { p: ProviderView; open?: boolean; onAdded?: (id: string) => void }) {
   const [line, setLine] = useState(joinArgs([p.command ?? '', ...(p.args ?? [])]));
   const [test, setTest] = useState<{ ok: boolean; message: string } | 'busy' | null>(null);
   const [login, setLogin] = useState('');
   const setProviders = useApp((s) => s.setProviders);
   const isDefault = useApp((s) => s.settings.defaultProvider === p.id);
+  const twins = useApp((s) => othersOf(s.providers, p.id).length > 0);
   const save = useApp((s) => s.saveSettings);
   return (
     <Card title={p.name} sub={p.blurb} right={<EnabledToggle p={p} />} defaultOpen={open}>
@@ -108,11 +234,16 @@ export function AgentCard({ p, open }: { p: ProviderView; open?: boolean }) {
           {p.setup} <DocsLink href={p.docs} />
         </div>
       )}
-      {p.preset && <AgentProgram p={p} />}
+      {p.accountOf && (
+        <div className="text-xs leading-relaxed text-white/60">
+          Start a thread on it and sign in when it asks. The page opens in your browser, on whichever ChatGPT account is signed in there: switch that first. This account starts without the settings, skills and instructions in ~/.codex.
+        </div>
+      )}
+      {(p.preset || p.accountOf) && <AgentProgram p={p} />}
       <LimitSource id={p.id} />
       <div>
         <div className="mb-1 text-xs font-semibold text-white/80">Command</div>
-        {p.preset ? (
+        {p.preset || p.accountOf ? (
           <div className="glass-chip rounded-lg px-2.5 py-1.5 font-mono text-[11px] text-white/70">{line}</div>
         ) : (
           <input
@@ -150,7 +281,10 @@ export function AgentCard({ p, open }: { p: ProviderView; open?: boolean }) {
         {test === 'busy' && <span className="text-xs text-krypt-muted">{/^(npx|uvx)$/.test(p.command ?? '') ? 'Starting it. The first start downloads it. Some agents are about 170 MB, which can take several minutes on slow internet.' : 'Starting it.'}</span>}
         {test && test !== 'busy' && <span className={test.ok ? 'text-xs text-emerald-300' : 'text-xs text-amber-200'}>{test.message}</span>}
       </div>
-      {!p.preset && (
+      {p.id === 'codex' && p.preset && <AddAccount p={p} onAdded={onAdded} />}
+      {p.accountOf && <AccountRows p={p} />}
+      {twins && <AccountSwitch p={p} />}
+      {!p.preset && !p.accountOf && (
         <ConfirmDelete question="Remove it? Its threads need another agent then." onConfirm={() => void window.krypt.removeProvider(p.id).then(setProviders)} className={BTN_DANGER}>
           Remove this agent
         </ConfirmDelete>
@@ -294,7 +428,10 @@ function ClaudeAgentCard() {
 
 export function AgentsTab() {
   const providers = useApp((s) => s.providers);
-  const agents = providers.filter((p) => p.kind === 'acp');
+  const [added, setAdded] = useState('');
+  const acp = providers.filter((p) => p.kind === 'acp');
+  // An added account sits under the agent it is an account of.
+  const agents = acp.filter((p) => !p.accountOf).flatMap((p) => [p, ...acp.filter((x) => x.accountOf === p.id)]);
   return (
     <div>
       <Heading
@@ -310,7 +447,7 @@ export function AgentsTab() {
       <div className="space-y-2">
         <ClaudeAgentCard />
         {agents.map((p) => (
-          <AgentCard key={p.id} p={p} />
+          <AgentCard key={p.id} p={p} open={p.id === added} onAdded={setAdded} />
         ))}
       </div>
       <Heading note="The public list of ACP agents. Agents published on npm add in one click.">More agents</Heading>

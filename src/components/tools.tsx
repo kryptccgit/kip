@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { fileRef } from '@shared/filelink';
 import { readable } from '@shared/shell';
+import { workflowName } from '@shared/ultra';
 import { FileName } from '../lib/fileLinks';
 import { plainFields, useSimple, words } from '../lib/simple';
 
@@ -92,6 +93,8 @@ export function toolLook(name: string, input: Record<string, unknown>): ToolLook
     case 'Task':
     case 'Agent':
       return { icon: <Bot className={I} />, verb: 'Subagent', detail: str(input.description || input.subagent_type) };
+    case 'Workflow':
+      return { icon: <Bot className={I} />, verb: 'Workflow', detail: workflowName(input) };
     default:
       if (name.startsWith('mcp__')) {
         const [, server, tool] = name.split('__');

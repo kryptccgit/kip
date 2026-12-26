@@ -1,6 +1,8 @@
 import type { ProbeResult, ProviderConfig, ProviderView, RegistryAgent } from '../shared/types';
 import { canChat } from '../shared/agentTiers';
+import { readModels, saysNoKey } from '../shared/modellist';
 import { nearby, withScheme } from '../shared/serveraddr';
+import * as accounts from './accounts';
 import * as agentmodels from './agentmodels';
 import * as store from './store';
 import * as secrets from './secrets';
@@ -64,20 +66,20 @@ export async function probe(p: ProviderConfig, timeoutMs = p.local ? 1500 : 8000
       if ((res.status === 401 || res.status === 403) && !key) return { ok: false, models: [], message: 'It wants a key. Paste one first.' };
       // A 403 can be a key that may not list models, or a firewall: only a 401 is a plain no to the key.
       if (res.status === 401) return { ok: false, models: [], message: free.KEY_WRONG, refused: true };
+      if (key && saysNoKey(res.status, await res.text().catch(() => ''))) return { ok: false, models: [], message: free.KEY_WRONG, refused: true };
       const hint = res.status === 403 ? 'The key was refused.' : res.status === 404 ? 'This server has no model list. Add model ids by hand.' : '';
       return { ok: false, models: [], message: `HTTP ${res.status}. ${hint}`.trim() };
     }
-    const body = (await res.json()) as { data?: Array<{ id?: string }>; models?: Array<{ name?: string; model?: string }> };
-    const listed =
-      p.modelsFormat === 'ollama'
-        ? (body.models ?? []).map((m) => m.name || m.model || '').filter(Boolean)
-        : (body.data ?? []).map((m) => m.id ?? '').filter(Boolean);
+    const text = await res.text();
+    if (key && saysNoKey(res.status, text)) return { ok: false, models: [], message: free.KEY_WRONG, refused: true };
+    const body = JSON.parse(text) as { models?: Array<{ name?: string; model?: string }> };
+    const names = p.modelsFormat === 'ollama' ? (body.models ?? []).map((m) => m.name || m.model || '').filter(Boolean) : null;
     // An embedding model cannot answer a message, and by name it is often the first in the list, so threads started on it.
-    const models = listed.filter(canChat).sort((a, b) => a.localeCompare(b));
-    if (listed.length && !models.length) return { ok: true, models, message: p.local ? 'Running, but it has no chat model. Download one there, then check again.' : 'It lists no chat models.' };
+    const { listed, models } = names ? { listed: names.length, models: names.filter(canChat).sort((a, b) => a.localeCompare(b)) } : readModels(body, new URL(url).hostname);
+    if (listed && !models.length) return { ok: true, models, message: p.local ? 'Running, but it has no chat model. Download one there, then check again.' : 'It lists no chat models.' };
     // OpenRouter lists its models for any key, so ask it about the key itself.
     if (key && /^https:\/\/openrouter\.ai\//.test(url) && (await free.keyRefused(url.replace(/\/models$/, ''), key))) return { ok: false, models: [], message: free.KEY_WRONG, refused: true };
-    return { ok: true, models, message: models.length ? `${models.length} model${models.length === 1 ? '' : 's'} found.` : 'Running, but no models are installed.' };
+    return { ok: true, models, message: models.length ? `${models.length} model${models.length === 1 ? '' : 's'} found.` : p.local ? 'Running, but no models are installed.' : 'It answered, but listed no models. Add model ids by hand.' };
   } catch (e) {
     const err = e as Error & { cause?: { code?: string } };
     const code = err.cause?.code;
@@ -198,6 +200,9 @@ export function claudeEnv(p: ProviderConfig, model: string, from: Record<string,
   return env;
 }
 
+/** An agent's own variables, none of them secret: its extras, and an added account's folder. */
+export const ownEnv = (p: ProviderConfig): Record<string, string> => accounts.pin(p, { ...(p.env ?? {}) });
+
 /** Environment for an ACP agent: ours, its own extras, and its key if one is saved. */
 export function acpEnv(p: ProviderConfig): Record<string, string> {
   const env: Record<string, string> = {};
@@ -207,7 +212,7 @@ export function acpEnv(p: ProviderConfig): Record<string, string> {
   Object.assign(env, p.env ?? {});
   const key = keyOf(p.id);
   if (key && p.keyEnv) env[p.keyEnv] = key;
-  return env;
+  return accounts.pin(p, env, !!key);
 }
 
 // ── ACP agent registry ────────────────────────────────────────────────────

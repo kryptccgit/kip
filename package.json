@@ -1,7 +1,7 @@
 {
   "name": "krypt-agent",
   "productName": "Kip Agent",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Kip Agent runs all your AI agents in one app: projects, threads, approvals and diffs, with Kip as chief of staff.",
   "main": "dist-electron/start.js",
   "homepage": "https://krypt.cc/kip",

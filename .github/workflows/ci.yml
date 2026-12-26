@@ -1,6 +1,6 @@
 # Every push to main and every pull request: types, the unit tests and the build, on the three systems the app is
 # packaged for. The tests (tests/*.test.ts) run real git, SQLite and file writes on each system; they do not launch
-# the window or call a model, so they prove less than a run of the app does.
+# the window or call a model, so they prove less than a run of the app does (AGENTS.md).
 name: CI
 
 on:

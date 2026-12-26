@@ -608,7 +608,9 @@ html[data-sharing] [data-private], html[data-sharing] [data-shot] { filter: blur
 body > :not(#root), [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"] { -webkit-app-region: no-drag; }
 /* A drawing that spills outside its clipped box (Kip's canvas on the home card reaches up behind Help) inherits drag
    and, coming later in the page, takes the click from the button under it. region-none drops its own region. */
-.region-none { -webkit-app-region: none; }
+/* Live glass lays its shine over a panel after what is in it: inheriting drag, it took every click on the home card.
+   Not seen where the system asks for less transparency: every panel is frost there. */
+.region-none, [data-lg-layer] { -webkit-app-region: none; }
 
 /* ── Reading (components/Markdown.tsx) ──
    Code colours for highlight.js tokens: a muted, low-saturation set that sits on the near-black
